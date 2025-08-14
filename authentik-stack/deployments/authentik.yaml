@@ -3,94 +3,100 @@ kind: Deployment
 metadata:
   name: authentik-server
   namespace: authentik
+  labels:
+    app.kubernetes.io/name: authentik
+    app.kubernetes.io/component: server
 spec:
-  replicas: 1
+  replicas: 3
+  revisionHistoryLimit: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
   selector:
     matchLabels:
-      app: authentik
-      role: server
+      app.kubernetes.io/name: authentik
+      app.kubernetes.io/component: server
   template:
     metadata:
       labels:
-        app: authentik
-        role: server
+        app.kubernetes.io/name: authentik
+        app.kubernetes.io/component: server
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
       containers:
-        - name: authentik
-          image: ghcr.io/goauthentik/server:latest
-          args: ["server", "--bind", "0.0.0.0:9000"]
-          env:
-            - name: AUTHENTIK_POSTGRESQL__HOST
-              value: authentik-postgresql.authentik.svc.cluster.local
-            - name: AUTHENTIK_POSTGRESQL__PORT
-              value: "5432"
-            - name: AUTHENTIK_MODE
-              value: server
-            - name: AUTHENTIK_LISTEN__PORT
-              value: "9000"
-            - name: AUTHENTIK_LISTEN__PROTOCOL
-              value: "http"
-            - name: AUTHENTIK_GUNICORN__BIND
-              value: "0.0.0.0:9000"
+        - name: server
+          image: ghcr.io/goauthentik/server:2024.8.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 9000
+            - name: https
+              containerPort: 9443
           envFrom:
             - secretRef:
                 name: authentik-env
-          ports:
-            - containerPort: 9000
-            - containerPort: 9443
+          env:
+            - name: AUTHENTIK_LISTEN__HTTP
+              value: "0.0.0.0:9000"
+            - name: AUTHENTIK_LISTEN__HTTPS
+              value: "0.0.0.0:9443"
+            - name: AUTHENTIK_REDIS__PORT
+              value: "6379"
           volumeMounts:
             - name: media
               mountPath: /media
-            - name: templates
-              mountPath: /templates
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /-/health/ready
+              port: 9443
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /-/health/live
+              port: 9443
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
       volumes:
         - name: media
           persistentVolumeClaim:
-            claimName: authentik-media-pvc
-        - name: templates
-          emptyDir: {}
-
----
-
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: authentik-worker
-  namespace: authentik
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: authentik
-      role: worker
-  template:
-    metadata:
-      labels:
-        app: authentik
-        role: worker
-    spec:
-      containers:
-        - name: authentik
-          image: ghcr.io/goauthentik/server:latest
-          args: ["worker"]
-          env:
-            - name: AUTHENTIK_MODE
-              value: worker
-          envFrom:
-            - secretRef:
-                name: authentik-env
-          volumeMounts:
-            - name: media
-              mountPath: /media
-            - name: certs
-              mountPath: /certs
-            - name: templates
-              mountPath: /templates
-      volumes:
-        - name: media
-          emptyDir: {}
-        - name: certs
-          emptyDir: {}
-        - name: templates
-          emptyDir: {}
-
+            claimName: authentik-media
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app.kubernetes.io/component
+                      operator: In
+                      values: ["server"]
+                    - key: app.kubernetes.io/name
+                      operator: In
+                      values: ["authentik"]
+                topologyKey: kubernetes.io/hostname
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: authentik
+              app.kubernetes.io/component: server
