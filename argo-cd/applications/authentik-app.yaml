@@ -3,14 +3,15 @@ kind: Application
 metadata:
   name: authentik
   namespace: argocd
-  finalizers:
-    - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
   source:
     repoURL: git@github.com:RobertDWhite/whitehouse-rke2.git
     targetRevision: main
-    path: authentik-stack
+    path: authentik
+    kustomize:
+      commonAnnotations:
+        argocd.argoproj.io/sync-wave: "0"
   destination:
     server: https://kubernetes.default.svc
     namespace: authentik
@@ -20,9 +21,3 @@ spec:
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
-      - ApplyOutOfSyncOnly=true
-  ignoreDifferences:
-    - group: "apps"
-      kind: "Deployment"
-      jsonPointers:
-        - /spec/template/spec/volumes/0/persistentVolumeClaim
