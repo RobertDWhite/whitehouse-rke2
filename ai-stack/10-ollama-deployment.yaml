@@ -1,35 +1,30 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: ollama
+  name: ollama-gpu
   namespace: ai-stack
   labels:
     app: ollama
+    type: gpu
 spec:
   replicas: 1
   selector:
     matchLabels:
       app: ollama
+      type: gpu
   template:
     metadata:
       labels:
         app: ollama
+        type: gpu
     spec:
       tolerations:
         - key: "gpu-only"
           operator: "Equal"
           value: "true"
           effect: "NoSchedule"
-      affinity:
-        nodeAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              preference:
-                matchExpressions:
-                  - key: nvidia.com/gpu.present
-                    operator: In
-                    values:
-                      - "true"
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
       containers:
         - name: ollama
           image: ollama/ollama:latest
@@ -38,7 +33,7 @@ spec:
           resources:
             limits:
               nvidia.com/gpu: 1
-              cpu: "10"
+              cpu: "8"
               memory: "16Gi"
             requests:
               cpu: "4"
@@ -50,3 +45,4 @@ spec:
         - name: ollama-data
           persistentVolumeClaim:
             claimName: ollama-pvc
+
