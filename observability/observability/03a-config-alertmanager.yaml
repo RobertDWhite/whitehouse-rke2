@@ -60,6 +60,14 @@ data:
       webhook_configs:
       - url_file: /etc/security-webhook/url
         send_resolved: false
+      # n8n security triage: finds the alert's public source IPs, enriches them
+      # and asks for a Block/Ignore decision on ntfy (apps/misc/n8n).
+      - url: http://n8n.n8n.svc.cluster.local:5678/webhook/security/alertmanager
+        send_resolved: false
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/n8n-webhook/token
     - name: security-health
       webhook_configs:
       - url_file: /etc/security-webhook/url

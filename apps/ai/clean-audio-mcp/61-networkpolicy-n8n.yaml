@@ -1,0 +1,22 @@
+# n8n starts dry runs for new FileBot imports and polls their status.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-n8n
+  namespace: clean-audio-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app: clean-audio-mcp
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: n8n
+          podSelector:
+            matchLabels:
+              app: n8n
+      ports:
+        - port: 8080
+          protocol: TCP

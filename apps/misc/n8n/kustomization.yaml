@@ -1,0 +1,33 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: n8n
+
+resources:
+  - 00-namespace.yaml
+  - 20-postgres.yaml
+  - 25-config.yaml
+  - 30-deployment.yaml
+  - 40-httproute-internal.yaml
+  - 60-networkpolicy.yaml
+
+generators:
+  - ksops.yaml
+
+# Workflows are the source of truth in Git; the hash suffix rolls the pod
+# (and re-imports) whenever a file changes. Add new workflow files here.
+configMapGenerator:
+  - name: n8n-workflows
+    files:
+      - workflows/secIpsTriage0001.json
+      - workflows/mediaFilebotEvt1.json
+  - name: n8n-scripts
+    files:
+      - scripts/import-workflows.sh
+
+images:
+  - name: docker.io/n8nio/n8n
+    newTag: "2.49.7"
+    digest: sha256:17a3e5a8c5e2a7440cc757f5392d57b50eefdfd46eac4532a7dea9bf2735d9ae
+  - name: postgres
+    newTag: "18-alpine"
+    digest: sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
