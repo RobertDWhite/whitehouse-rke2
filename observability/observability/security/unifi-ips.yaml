@@ -48,6 +48,17 @@ spec:
                   value: 7fbe06b4a27ed68b8726472ca77c7140cd8f1d70cf73c1ec8095749a106d1e40
                 - name: LOKI_PUSH_URL
                   value: http://loki.observability.svc.cluster.local:3100/loki/api/v1/push
+                # New public-source events also go to the n8n triage workflow
+                # (apps/misc/n8n), best effort. Optional so the collector runs
+                # before n8n exists.
+                - name: N8N_IPS_WEBHOOK_URL
+                  value: http://n8n.n8n.svc.cluster.local:5678/webhook/security/ips
+                - name: N8N_WEBHOOK_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: n8n-webhook
+                      key: token
+                      optional: true
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

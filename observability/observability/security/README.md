@@ -21,7 +21,9 @@ certificate, and publishes a heartbeat only after a successful read and Loki
 write. Verify and update the pin in `unifi-ips.yaml` when the console certificate
 rotates. The image reuses the bundled GeoLite2 database from MISP; update the
 image to refresh that database. Private, multicast and unresolved origins are
-never mapped. The feed does not create Matrix notifications.
+never mapped. The feed itself does not post to Matrix. New events with a
+public source are also sent (with the address) to the n8n triage workflow,
+which asks for a Block/Ignore decision in the Matrix Security room; see `apps/misc/n8n/README.md`.
 
 ## Data paths
 
