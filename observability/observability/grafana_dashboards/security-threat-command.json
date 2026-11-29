@@ -1,200 +1,2851 @@
 {
   "uid": "security-threat-command",
   "title": "Security Threat Command",
-  "description": "SOC wallboard: global UniFi IDS/IPS and CrowdSec origins, active detections, and telemetry health.",
+  "description": "SOC wallboard: who is attacking, what the edge blocks, what slips through, and whether every sensor is reporting. Drill into any IP or device.",
   "schemaVersion": 39,
-  "tags": ["soc", "security", "wallboard"],
+  "version": 1,
+  "tags": [
+    "soc",
+    "security"
+  ],
   "editable": false,
   "timezone": "browser",
-  "time": { "from": "now-7d", "to": "now" },
-  "refresh": "1m",
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "refresh": "5m",
   "links": [
-    { "title": "Evidence & investigation", "type": "link", "url": "/d/security-soc/security-soc" },
-    { "title": "Security posture", "type": "link", "url": "/d/security-operations" }
+    {
+      "title": "Threat Command",
+      "type": "link",
+      "url": "/d/security-threat-command/security-threat-command",
+      "keepTime": true
+    },
+    {
+      "title": "IP investigation",
+      "type": "link",
+      "url": "/d/security-ip/security-ip",
+      "keepTime": true
+    },
+    {
+      "title": "Device investigation",
+      "type": "link",
+      "url": "/d/security-device/security-device",
+      "keepTime": true
+    },
+    {
+      "title": "Runtime evidence (SOC)",
+      "type": "link",
+      "url": "/d/security-soc/security-soc",
+      "keepTime": true
+    },
+    {
+      "title": "Security posture",
+      "type": "link",
+      "url": "/d/security-operations",
+      "keepTime": true
+    }
   ],
+  "templating": {
+    "list": [
+      {
+        "type": "custom",
+        "name": "review",
+        "label": "Reviewed false positives",
+        "description": "Hide flows classified by the expected-flow registry.",
+        "hide": 0,
+        "query": "Hide : fp=\"\",Show : fp=~\".*\"",
+        "current": {
+          "text": "Hide",
+          "value": "fp=\"\""
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "Hide",
+            "value": "fp=\"\""
+          },
+          {
+            "selected": false,
+            "text": "Show",
+            "value": "fp=~\".*\""
+          }
+        ]
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "ffbp5qeorery8b"
+        },
+        "enable": true,
+        "iconColor": "#ff466f",
+        "name": "Critical security alerts",
+        "expr": "ALERTS{security=\"true\",alertstate=\"firing\",severity=\"critical\"}",
+        "step": "60s",
+        "titleFormat": "{{alertname}}",
+        "textFormat": "{{category}} {{hostname}}{{namespace}}",
+        "useValueForTime": false
+      }
+    ]
+  },
   "panels": [
     {
-      "id": 1,
       "type": "text",
-      "title": "WHITEHOUSE  /  SOC",
-      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 4 },
+      "title": "",
+      "transparent": true,
       "options": {
         "mode": "markdown",
-        "content": "# THREAT COMMAND\n**01 / GLOBAL ORIGINS** · **02 / DETECTIONS** · **03 / SENSOR COVERAGE** · **04 / UNIFI IDS/IPS**\n\nThe map shows approximate public source origins from UniFi and CrowdSec, not confirmed compromises. Local and unenriched activity is shown separately."
+        "content": "# THREAT COMMAND\n**Edge** UniFi gateway blocks (region, firewall, IPS signatures) · **Web** CrowdSec decisions on Envoy logs · **Runtime** Falco · **Coverage** sensor health. Click any IP or device to investigate it. *Reviewed false positives* come from `security/unifi-flow-expected.json`; the filter above hides them."
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
       }
     },
     {
-      "id": 2,
       "type": "stat",
       "title": "CRITICAL NOW",
-      "description": "Firing security-tagged critical alerts, excluding telemetry health. Zero means no matching firing series, not a clean bill of health.",
-      "gridPos": { "x": 0, "y": 4, "w": 6, "h": 4 },
-      "datasource": { "type": "prometheus", "uid": "ffbp5qeorery8b" },
-      "targets": [{ "refId": "A", "expr": "count(ALERTS{security=\"true\",alertstate=\"firing\",severity=\"critical\",category!=\"telemetry_health\"}) or vector(0)", "instant": true, "range": false }],
-      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } }, "overrides": [] },
-      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center" }
-    },
-    {
-      "id": 3,
-      "type": "stat",
-      "title": "VISIBILITY FAULTS NOW",
-      "description": "Firing SOC telemetry alerts and the Prometheus coverage alerts for Falco, Fleet, and the CrowdSec bouncer.",
-      "gridPos": { "x": 6, "y": 4, "w": 6, "h": 4 },
-      "datasource": { "type": "prometheus", "uid": "ffbp5qeorery8b" },
-      "targets": [{ "refId": "A", "expr": "count(ALERTS{security=\"true\",alertstate=\"firing\",category=\"telemetry_health\"} or ALERTS{alertstate=\"firing\",alertname=~\"FalcoMissingOnReadyNode|FleetAllReplicasDown|CrowdSecEnvoyBouncerUnavailable|CrowdSecEnvoyDecisionsStale\"}) or vector(0)", "instant": true, "range": false }],
-      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }] } }, "overrides": [] },
-      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center" }
-    },
-    {
-      "id": 4,
-      "type": "stat",
-      "title": "CROWDSEC DECISIONS",
-      "description": "CrowdSec decision records received in Loki during the selected window. This is not the current number of active blocks.",
-      "gridPos": { "x": 12, "y": 4, "w": 6, "h": 4 },
-      "datasource": { "type": "loki", "uid": "ffbp5mct1w0lcb" },
-      "targets": [{ "refId": "A", "expr": "sum(count_over_time({job=\"crowdsec_decisions\",source=\"rke2-whitehouse\"}[$__range]))", "queryType": "instant", "editorMode": "code" }],
-      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "super-light-blue" }, "noValue": "—" }, "overrides": [] },
-      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center" }
-    },
-    {
-      "id": 5,
-      "type": "stat",
-      "title": "ORIGIN COUNTRIES",
-      "description": "Distinct country codes across the CrowdSec and UniFi feeds. Unenriched records are excluded.",
-      "gridPos": { "x": 18, "y": 4, "w": 6, "h": 4 },
-      "datasource": { "type": "loki", "uid": "ffbp5mct1w0lcb" },
-      "targets": [{ "refId": "A", "expr": "count(sum by (country) (count_over_time({job=~\"crowdsec_decisions|unifi_ips\"} | regexp `^country=(?P<country>[A-Z]{2}) ` | country!=\"\" [$__range])))", "queryType": "instant", "editorMode": "code" }],
-      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "super-light-purple" }, "noValue": "—" }, "overrides": [] },
-      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center" }
-    },
-    {
-      "id": 6,
-      "type": "geomap",
-      "title": "01  /  GLOBAL THREAT ORIGINS",
-      "description": "Larger points indicate more records by feed at an approximate public source coordinate. Hover to see the feed. Missing positions are omitted; no source IPs are returned.",
-      "gridPos": { "x": 0, "y": 8, "w": 17, "h": 17 },
-      "datasource": { "type": "loki", "uid": "ffbp5mct1w0lcb" },
-      "targets": [{ "refId": "A", "expr": "sum by (feed, country, latitude, longitude) (count_over_time({job=~\"crowdsec_decisions|unifi_ips\"} | label_format feed=`{{ if eq .job \"unifi_ips\" }}UniFi IDS/IPS{{ else }}CrowdSec{{ end }}` | regexp `^country=(?P<country>[A-Z]{2}) .* lat=(?P<latitude>-?[0-9]+(?:\\.[0-9]+)?) lon=(?P<longitude>-?[0-9]+(?:\\.[0-9]+)?) ` | country!=\"\" | latitude>=-90 | latitude<=90 | longitude>=-180 | longitude<=180 | (latitude!=0 or longitude!=0) | __error__=\"\" [$__range]))", "queryType": "instant", "editorMode": "code" }],
-      "transformations": [
-        { "id": "labelsToFields", "options": { "mode": "columns" } },
-        { "id": "convertFieldType", "options": { "conversions": [{ "targetField": "latitude", "destinationType": "number" }, { "targetField": "longitude", "destinationType": "number" }] } },
-        { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "Value": "Records", "country": "Country", "feed": "Feed" } } }
+      "description": "Critical security alerts firing now (Falco, audit, auth).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "A",
+          "expr": "count(ALERTS{security=\"true\",alertstate=\"firing\",severity=\"critical\",category!=\"telemetry_health\"}) or vector(0)",
+          "instant": true,
+          "range": false
+        }
       ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              },
+              {
+                "color": "#ff466f",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
       "options": {
-        "view": { "id": "coords", "lat": 22, "lon": 8, "zoom": 1.5 },
-        "basemap": { "type": "carto", "name": "Dark atlas", "config": { "theme": "dark", "showLabels": false } },
-        "controls": { "showZoom": true, "showAttribution": true, "mouseWheelZoom": false, "showDebug": false, "showScale": false },
-        "tooltip": { "mode": "details" },
-        "layers": [{
-          "name": "UniFi and CrowdSec origins",
-          "type": "markers",
-          "location": { "mode": "coords", "latitude": "latitude", "longitude": "longitude" },
-          "config": {
-            "showLegend": false,
-            "style": { "color": { "fixed": "#ff466f" }, "opacity": 0.82, "size": { "field": "Records", "fixed": 9, "min": 8, "max": 24 }, "symbol": { "fixed": "img/icons/marker/circle.svg", "mode": "fixed" }, "rotation": { "fixed": 0, "min": -360, "max": 360 } }
-          }
-        }]
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 3,
+        "h": 4
       }
     },
     {
-      "id": 7,
-      "type": "bargauge",
-      "title": "ORIGIN LEADERBOARD",
-      "description": "Top countries across UniFi and CrowdSec. Counts are records, not deduplicated incidents across feeds.",
-      "gridPos": { "x": 17, "y": 8, "w": 7, "h": 10 },
-      "datasource": { "type": "loki", "uid": "ffbp5mct1w0lcb" },
-      "targets": [{ "refId": "A", "expr": "topk(7, sum by (country) (count_over_time({job=~\"crowdsec_decisions|unifi_ips\"} | regexp `^country=(?P<country>[A-Z]{2}) ` | country!=\"\" [$__range])))", "queryType": "instant", "editorMode": "code", "legendFormat": "{{country}}" }],
-      "fieldConfig": { "defaults": { "min": 0, "decimals": 0, "color": { "mode": "fixed", "fixedColor": "light-purple" } }, "overrides": [] },
-      "options": { "orientation": "horizontal", "displayMode": "gradient", "showUnfilled": true, "namePlacement": "left", "valueMode": "color" }
-    },
-    {
-      "id": 8,
       "type": "stat",
-      "title": "OFF THE MAP",
-      "description": "Records missing a country or usable coordinates, including private UniFi source addresses.",
-      "gridPos": { "x": 17, "y": 18, "w": 7, "h": 7 },
-      "datasource": { "type": "loki", "uid": "ffbp5mct1w0lcb" },
-      "targets": [{ "refId": "A", "expr": "sum(count_over_time({job=~\"crowdsec_decisions|unifi_ips\"}[$__range])) - (sum(count_over_time({job=~\"crowdsec_decisions|unifi_ips\"} | regexp `^country=(?P<country>[A-Z]{2}) .* lat=(?P<latitude>-?[0-9]+(?:\\.[0-9]+)?) lon=(?P<longitude>-?[0-9]+(?:\\.[0-9]+)?) ` | country!=\"\" | latitude>=-90 | latitude<=90 | longitude>=-180 | longitude<=180 | (latitude!=0 or longitude!=0) | __error__=\"\" [$__range])) or vector(0))", "queryType": "instant", "editorMode": "code" }],
-      "fieldConfig": { "defaults": { "noValue": "—", "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "text", "value": null }, { "color": "orange", "value": 1 }] } }, "overrides": [] },
-      "options": { "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center" }
+      "title": "VISIBILITY FAULTS",
+      "description": "Telemetry-health alerts plus sensor pods (CrowdSec agents, Falco, Promtail) that are scheduled but not ready. Missing telemetry is not a clean bill of health.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "A",
+          "expr": "(count(ALERTS{security=\"true\",alertstate=\"firing\",category=\"telemetry_health\"} or ALERTS{alertstate=\"firing\",alertname=~\"FalcoMissingOnReadyNode|FleetAllReplicasDown|CrowdSecEnvoyBouncerUnavailable|CrowdSecEnvoyDecisionsStale\"}) or vector(0)) + (sum(kube_daemonset_status_desired_number_scheduled{daemonset=~\"crowdsec-agent|falco|promtail\"} - kube_daemonset_status_number_ready{daemonset=~\"crowdsec-agent|falco|promtail\"}) or vector(0))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              },
+              {
+                "color": "#ff9830",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 3,
+        "y": 3,
+        "w": 3,
+        "h": 4
+      }
     },
     {
+      "type": "stat",
+      "title": "INBOUND BLOCKED",
+      "description": "Connection attempts from the internet the gateway dropped (region, firewall, IPS).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(sum_over_time({job=\"unifi_flows\"} | json | scope=\"inbound\" | unwrap count [$__auto]))",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794f2",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 6,
+        "y": 3,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "ATTACKER IPs",
+      "description": "Distinct internet addresses whose traffic was blocked inbound.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "count(sum by (remote_ip) (count_over_time({job=\"unifi_flows\"} | json | scope=\"inbound\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#b877d9",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 9,
+        "y": 3,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "IPS TO REVIEW",
+      "description": "IPS signature blocks that are not a reviewed false positive.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"unifi_flows\"} | json | policy=\"signature\" | $review [$__auto]))",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              },
+              {
+                "color": "#fade2a",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "OWN TRAFFIC BLOCKED",
+      "description": "IPS signatures dropping traffic that starts inside your network: either a compromised device or (usually) a false positive breaking one of your own services.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"unifi_flows\"} | json | policy=\"signature\" | scope!=\"inbound\" | $review [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              },
+              {
+                "color": "#ff9830",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 7,
+      "gridPos": {
+        "x": 15,
+        "y": 3,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "CROWDSEC BANS",
+      "description": "Local CrowdSec ban decisions from Envoy access-log scenarios.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"crowdsec_decisions\"} | logfmt [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794f2",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 18,
+        "y": 3,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "SERVED BEFORE BAN",
+      "description": "Banned addresses that received a 2xx on something other than a landing page in the 24h before the ban. Read these first.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"security_correlation\", kind=\"crowdsec_ban\"} | json | served=\"true\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              },
+              {
+                "color": "#ff466f",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
       "id": 9,
-      "type": "timeseries",
-      "title": "02  /  DETECTION PULSE",
-      "description": "Number of concurrently firing alert instances per category, not the number of incidents or delivered messages. Telemetry faults have their own card and sensor section.",
-      "gridPos": { "x": 0, "y": 25, "w": 13, "h": 9 },
-      "datasource": { "type": "prometheus", "uid": "ffbp5qeorery8b" },
-      "targets": [{ "refId": "A", "expr": "count by (category) (ALERTS{security=\"true\",alertstate=\"firing\",category!=\"telemetry_health\"})", "instant": false, "range": true, "legendFormat": "{{category}}" }],
-      "fieldConfig": { "defaults": { "min": 0, "decimals": 0, "color": { "mode": "palette-classic" }, "custom": { "lineInterpolation": "stepAfter", "lineWidth": 2, "fillOpacity": 20, "showPoints": "never", "spanNulls": false } }, "overrides": [] },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "gridPos": {
+        "x": 21,
+        "y": 3,
+        "w": 3,
+        "h": 4
+      }
     },
     {
       "id": 10,
-      "type": "bargauge",
-      "title": "EDGE SCENARIOS",
-      "description": "Most common CrowdSec scenarios among received decisions in the selected window.",
-      "gridPos": { "x": 13, "y": 25, "w": 11, "h": 9 },
-      "datasource": { "type": "loki", "uid": "ffbp5mct1w0lcb" },
-      "targets": [{ "refId": "A", "expr": "topk(7, sum by (scenario) (count_over_time({job=\"crowdsec_decisions\",source=\"rke2-whitehouse\"} | regexp ` scenario=(?P<scenario>[^ ]+) type=` | scenario!=\"\" [$__range])))", "queryType": "instant", "editorMode": "code", "legendFormat": "{{scenario}}" }],
-      "fieldConfig": { "defaults": { "min": 0, "decimals": 0, "color": { "mode": "fixed", "fixedColor": "light-orange" } }, "overrides": [] },
-      "options": { "orientation": "horizontal", "displayMode": "gradient", "showUnfilled": true, "namePlacement": "left" }
+      "type": "row",
+      "title": "01 / WHO IS KNOCKING",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
     },
     {
+      "type": "geomap",
+      "title": "GLOBAL THREAT ORIGINS",
+      "description": "Inbound blocked traffic (UniFi) and CrowdSec bans by source location (local GeoLite2). Marker size = attempts. Click a marker to investigate that address.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (ip, country, lat, lon) (sum_over_time({job=\"unifi_flows\"} | json | scope=\"inbound\" | remote_lat!=\"\" | label_format ip=remote_ip, lat=remote_lat, lon=remote_lon, country=remote_country | unwrap count [$__range]))",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "B",
+          "expr": "sum by (ip, country, lat, lon) (count_over_time({job=\"crowdsec_decisions\"} | logfmt | lat!=\"\" | lat!=\"0\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "lat",
+                "destinationType": "number"
+              },
+              {
+                "targetField": "lon",
+                "destinationType": "number"
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Attempts"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "title": "Investigate ${__data.fields.ip}",
+              "url": "/d/security-ip/security-ip?var-ip=${__data.fields.ip}&${__url_time_range}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "view": {
+          "id": "coords",
+          "lat": 25,
+          "lon": 10,
+          "zoom": 1.6
+        },
+        "basemap": {
+          "type": "carto",
+          "name": "Dark atlas",
+          "config": {
+            "theme": "dark",
+            "showLabels": false
+          }
+        },
+        "controls": {
+          "showZoom": true,
+          "showAttribution": true,
+          "mouseWheelZoom": false
+        },
+        "tooltip": {
+          "mode": "details"
+        },
+        "layers": [
+          {
+            "name": "UniFi edge blocks",
+            "type": "markers",
+            "filterData": {
+              "id": "byRefId",
+              "options": "A"
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "lat",
+              "longitude": "lon"
+            },
+            "tooltip": true,
+            "config": {
+              "showLegend": true,
+              "style": {
+                "color": {
+                  "fixed": "#ff466f"
+                },
+                "opacity": 0.75,
+                "size": {
+                  "field": "Attempts",
+                  "fixed": 6,
+                  "min": 4,
+                  "max": 26
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
+              }
+            }
+          },
+          {
+            "name": "CrowdSec bans",
+            "type": "markers",
+            "filterData": {
+              "id": "byRefId",
+              "options": "B"
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "lat",
+              "longitude": "lon"
+            },
+            "tooltip": true,
+            "config": {
+              "showLegend": true,
+              "style": {
+                "color": {
+                  "fixed": "#fade2a"
+                },
+                "opacity": 0.75,
+                "size": {
+                  "field": "Attempts",
+                  "fixed": 6,
+                  "min": 4,
+                  "max": 26
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
+              }
+            }
+          }
+        ]
+      },
       "id": 11,
-      "type": "table",
-      "title": "03  /  SENSOR SCRAPE HEALTH",
-      "description": "Prometheus scrape status, not end-to-end ingestion. A missing job means no target data. See the SOC evidence dashboard for actual heartbeats and audit coverage.",
-      "gridPos": { "x": 0, "y": 34, "w": 10, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "ffbp5qeorery8b" },
-      "targets": [{ "refId": "A", "expr": "min by (job) (up{job=~\"crowdsec|crowdsec-agents|crowdsec-envoy-bouncer|falco|falcosidekick|promtail\"})", "instant": true, "range": false, "format": "table" }],
-      "transformations": [{ "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "job": "Source", "Value": "Scrape status" } } }],
-      "fieldConfig": { "defaults": {}, "overrides": [{ "matcher": { "id": "byName", "options": "Scrape status" }, "properties": [{ "id": "custom.cellOptions", "value": { "type": "color-text" } }, { "id": "mappings", "value": [{ "type": "value", "options": { "0": { "text": "TARGET DOWN", "color": "red" }, "1": { "text": "ALL DISCOVERED TARGETS UP", "color": "green" } } }] }] }] },
-      "options": { "showHeader": true, "cellHeight": "sm" }
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 16,
+        "h": 14
+      }
     },
     {
+      "type": "table",
+      "title": "TOP ATTACKERS",
+      "description": "Internet sources with the most blocked attempts. Click to see everything that address did.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(30, sum by (remote_ip, remote_country) (sum_over_time({job=\"unifi_flows\"} | json | scope=\"inbound\" | unwrap count [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "remote_ip": "Address",
+              "remote_country": "CC",
+              "Value": "Attempts"
+            },
+            "indexByName": {
+              "remote_ip": 0,
+              "remote_country": 1,
+              "Value": 2
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Address"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Investigate",
+                    "url": "/d/security-ip/security-ip?var-ip=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Attempts"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
       "id": 12,
+      "gridPos": {
+        "x": 16,
+        "y": 8,
+        "w": 8,
+        "h": 14
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "WHAT THEY TARGET",
+      "description": "Inbound ports and services attackers try, and which zone they hit. This is your exposure.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(12, sum by (proto, dst_port, service, local_zone) (sum_over_time({job=\"unifi_flows\"} | json | scope=\"inbound\" | unwrap count [$__range])))",
+          "queryType": "instant",
+          "legendFormat": "{{proto}}/{{dst_port}} {{service}} → {{local_zone}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#ff9830"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ff9830",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0,
+          "links": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "namePlacement": "left",
+        "sizing": "auto",
+        "minVizHeight": 14,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 13,
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 8,
+        "h": 9
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "COUNTRIES",
+      "description": "Inbound blocked attempts by source country.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(12, sum by (remote_country) (sum_over_time({job=\"unifi_flows\"} | json | scope=\"inbound\" | unwrap count [$__range])))",
+          "queryType": "instant",
+          "legendFormat": "{{remote_country}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#ff466f"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ff466f",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0,
+          "links": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "namePlacement": "left",
+        "sizing": "auto",
+        "minVizHeight": 14,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 14,
+      "gridPos": {
+        "x": 8,
+        "y": 22,
+        "w": 8,
+        "h": 9
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "DEFENCE LAYERS",
+      "description": "Which gateway layer stopped inbound traffic over time: region blocking, firewall policy, IPS signature, conntrack.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (policy) (sum_over_time({job=\"unifi_flows\"} | json | scope=\"inbound\" | unwrap count [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{policy}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal"
+            },
+            "barAlignment": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "region_blocking"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794f2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "firewall_policy"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#b877d9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "signature"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ff466f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "conntrack"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 15,
+      "gridPos": {
+        "x": 16,
+        "y": 22,
+        "w": 8,
+        "h": 9
+      }
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "02 / WHAT THE IPS IS CATCHING",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "IPS SIGNATURES",
+      "description": "Every IPS signature that fired, by direction. fp = reviewed false-positive id (security/unifi-flow-expected.json); blank means it still needs a look.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (sig_id, sig, sig_cat, scope, fp) (count_over_time({job=\"unifi_flows\"} | json | policy=\"signature\" | $review [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "sig_id": "SID",
+              "sig": "Signature",
+              "sig_cat": "Category",
+              "scope": "Scope",
+              "fp": "Reviewed as",
+              "Value": "Flows"
+            },
+            "indexByName": {
+              "sig": 0,
+              "Value": 1,
+              "scope": 2,
+              "sig_cat": 3,
+              "fp": 4,
+              "sig_id": 5
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Flows"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 17,
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 13,
+        "h": 10
+      }
+    },
+    {
+      "type": "table",
+      "title": "IPS BLOCKING YOUR OWN TRAFFIC",
+      "description": "Signatures dropping traffic that starts inside the network. Usually a false positive silently breaking a service (fix with an IPS suppression), occasionally a compromised device. Click the device to see what else it does.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (local_name, local_ip, dst_ip, dst_port, sig) (count_over_time({job=\"unifi_flows\"} | json | policy=\"signature\" | scope!=\"inbound\" | $review [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "local_name": "Device",
+              "local_ip": "Device IP",
+              "dst_ip": "Destination",
+              "dst_port": "Port",
+              "sig": "Signature",
+              "Value": "Flows"
+            },
+            "indexByName": {
+              "local_name": 0,
+              "local_ip": 1,
+              "dst_ip": 2,
+              "dst_port": 3,
+              "sig": 4,
+              "Value": 5
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Device IP"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Investigate device",
+                    "url": "/d/security-device/security-device?var-device=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Destination"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Investigate",
+                    "url": "/d/security-ip/security-ip?var-ip=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Flows"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 18,
+      "gridPos": {
+        "x": 13,
+        "y": 32,
+        "w": 11,
+        "h": 10
+      }
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "03 / OUTBOUND & LATERAL",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "DEVICES WITH BLOCKED OUTBOUND",
+      "description": "Inside devices whose traffic to the internet was dropped, by the layer that dropped it. Sudden new rows are worth a look (malware beacons, misconfigured apps).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(25, sum by (local_name, local_ip, local_net, policy) (sum_over_time({job=\"unifi_flows\"} | json | scope=\"outbound\" | $review | unwrap count [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "local_name": "Device",
+              "local_ip": "IP",
+              "local_net": "Network",
+              "policy": "Layer",
+              "Value": "Attempts"
+            },
+            "indexByName": {
+              "local_name": 0,
+              "local_ip": 1,
+              "local_net": 2,
+              "policy": 3,
+              "Value": 4
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "IP"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Investigate device",
+                    "url": "/d/security-device/security-device?var-device=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Attempts"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 20,
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 9,
+        "h": 9
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "BLOCKED DESTINATIONS",
+      "description": "Where blocked outbound traffic was going (country, protocol/port).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(12, sum by (remote_country, dst_port, proto) (sum_over_time({job=\"unifi_flows\"} | json | scope=\"outbound\" | $review | unwrap count [$__range])))",
+          "queryType": "instant",
+          "legendFormat": "{{remote_country}} {{proto}}/{{dst_port}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#b877d9"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#b877d9",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0,
+          "links": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "namePlacement": "left",
+        "sizing": "auto",
+        "minVizHeight": 14,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 21,
+      "gridPos": {
+        "x": 9,
+        "y": 43,
+        "w": 7,
+        "h": 9
+      }
+    },
+    {
+      "type": "table",
+      "title": "LATERAL (INSIDE → INSIDE) BLOCKS",
+      "description": "Blocked traffic between internal zones (guest/IoT → cluster etc.). Expected policy denials and the occasional device probing where it should not.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(25, sum by (src_zone, dst_zone, dst_port, policy) (sum_over_time({job=\"unifi_flows\"} | json | scope=\"internal\" | $review | unwrap count [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "src_zone": "From",
+              "dst_zone": "To",
+              "dst_port": "Port",
+              "policy": "Layer",
+              "Value": "Attempts"
+            },
+            "indexByName": {
+              "src_zone": 0,
+              "dst_zone": 1,
+              "dst_port": 2,
+              "policy": 3,
+              "Value": 4
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Attempts"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 22,
+      "gridPos": {
+        "x": 16,
+        "y": 43,
+        "w": 8,
+        "h": 9
+      }
+    },
+    {
+      "id": 23,
+      "type": "row",
+      "title": "04 / WEB EDGE (CROWDSEC)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "title": "BAN SCENARIOS",
+      "description": "What got addresses banned.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(10, sum by (scenario) (count_over_time({job=\"crowdsec_decisions\"} | logfmt [$__range])))",
+          "queryType": "instant",
+          "legendFormat": "{{scenario}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#fade2a"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#fade2a",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0,
+          "links": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "namePlacement": "left",
+        "sizing": "auto",
+        "minVizHeight": 14,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 24,
+      "gridPos": {
+        "x": 0,
+        "y": 53,
+        "w": 6,
+        "h": 9
+      }
+    },
+    {
+      "type": "table",
+      "title": "BANS & WHAT THEY REACHED",
+      "description": "Each ban with the Envoy traffic from that address in the 24h before it: top host, request count and status classes. served = got 2xx beyond the landing page.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (ip, scenario, country, asname, host, requests, s2xx, s4xx, served) (count_over_time({job=\"security_correlation\", kind=\"crowdsec_ban\"} | json host=\"hosts[0].host\", ip=\"ip\", scenario=\"scenario\", country=\"country\", asname=\"asname\", requests=\"requests\", s2xx=\"s2xx\", s4xx=\"s4xx\", served=\"served\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "requests",
+                "destinationType": "number"
+              },
+              {
+                "targetField": "s2xx",
+                "destinationType": "number"
+              },
+              {
+                "targetField": "s4xx",
+                "destinationType": "number"
+              }
+            ]
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "requests",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            },
+            "renameByName": {
+              "ip": "Address",
+              "scenario": "Scenario",
+              "country": "CC",
+              "asname": "Network",
+              "host": "Top host",
+              "requests": "Requests",
+              "s2xx": "2xx",
+              "s4xx": "4xx",
+              "served": "Served",
+              "Value": "Decisions"
+            },
+            "indexByName": {
+              "ip": 0,
+              "country": 1,
+              "asname": 2,
+              "scenario": 3,
+              "host": 4,
+              "requests": 5,
+              "s2xx": 6,
+              "s4xx": 7,
+              "served": 8
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Address"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Investigate",
+                    "url": "/d/security-ip/security-ip?var-ip=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Served"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "true": {
+                        "text": "SERVED",
+                        "color": "#ff466f"
+                      },
+                      "false": {
+                        "text": "no",
+                        "color": "#73bf69"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 25,
+      "gridPos": {
+        "x": 6,
+        "y": 53,
+        "w": 12,
+        "h": 9
+      }
+    },
+    {
+      "type": "stat",
+      "title": "BLOCKLIST",
+      "description": "Active CrowdSec decisions (community blocklist + local bans) held by LAPI.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "A",
+          "expr": "sum(cs_active_decisions) or vector(0)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794f2",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 26,
+      "gridPos": {
+        "x": 18,
+        "y": 53,
+        "w": 3,
+        "h": 9
+      }
+    },
+    {
+      "type": "stat",
+      "title": "ENFORCEMENT",
+      "description": "Requests per second checked by the CrowdSec Envoy bouncer. 0 means bans are recorded but not enforced on production routes (the bouncer is attached to canary routes only).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "A",
+          "expr": "sum(rate(bouncer_requests_total[15m])) or vector(0)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ff9830",
+                "value": null
+              },
+              {
+                "color": "#73bf69",
+                "value": 0.001
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DETECT ONLY",
+                  "color": "#ff9830"
+                }
+              }
+            }
+          ],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 27,
+      "gridPos": {
+        "x": 21,
+        "y": 53,
+        "w": 3,
+        "h": 9
+      }
+    },
+    {
+      "id": 28,
+      "type": "row",
+      "title": "05 / RUNTIME & CLUSTER",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 62,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "FALCO WARNING+ BY PRIORITY",
+      "description": "Falco runtime events at Warning or above (expected activity included; the SOC dashboard splits expected / actionable).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (priority) (count_over_time({source=\"syscall\", priority=~\"Warning|Error|Critical|Alert|Emergency\"} [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{priority}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal"
+            },
+            "barAlignment": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Warning"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#fade2a"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ff9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Critical"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ff466f"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 29,
+      "gridPos": {
+        "x": 0,
+        "y": 63,
+        "w": 9,
+        "h": 9
+      }
+    },
+    {
+      "type": "table",
+      "title": "RUNTIME NOISE × VULNERABLE IMAGES",
+      "description": "Falco Warning+ events per namespace next to critical image CVEs there. Runtime alerts in a namespace that also runs vulnerable images deserve priority.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (k8s_ns_name) (count_over_time({source=\"syscall\", priority=~\"Warning|Error|Critical|Alert|Emergency\"} [$__range]))",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "B",
+          "expr": "sum by (k8s_ns_name) (label_replace(trivy_image_vulnerabilities{severity=\"Critical\"}, \"k8s_ns_name\", \"$1\", \"namespace\", \"(.*)\"))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value #A",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "k8s_ns_name": "Namespace",
+              "Value #A": "Falco events",
+              "Value #B": "Critical CVEs"
+            },
+            "indexByName": {
+              "k8s_ns_name": 0,
+              "Value #A": 1,
+              "Value #B": 2
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Runtime evidence",
+                    "url": "/d/security-soc/security-soc?${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Falco events"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 30,
+      "gridPos": {
+        "x": 9,
+        "y": 63,
+        "w": 8,
+        "h": 9
+      }
+    },
+    {
       "type": "table",
       "title": "ACTIVE DETECTION QUEUE",
-      "description": "Currently firing alert instances. Multiple alerts can describe one incident; use the evidence dashboard to investigate.",
-      "gridPos": { "x": 10, "y": 34, "w": 14, "h": 8 },
-      "datasource": { "type": "prometheus", "uid": "ffbp5qeorery8b" },
-      "targets": [{ "refId": "A", "expr": "count by (severity, category, alertname) (ALERTS{security=\"true\",alertstate=\"firing\"})", "instant": true, "range": false, "format": "table" }],
-      "transformations": [{ "id": "organize", "options": { "excludeByName": { "Time": true }, "indexByName": { "severity": 0, "alertname": 1, "category": 2, "Value": 3 }, "renameByName": { "severity": "Severity", "alertname": "Detection", "category": "Category", "Value": "Instances" } } }],
-      "fieldConfig": { "defaults": {}, "overrides": [{ "matcher": { "id": "byName", "options": "Severity" }, "properties": [{ "id": "custom.cellOptions", "value": { "type": "color-text" } }, { "id": "mappings", "value": [{ "type": "value", "options": { "critical": { "text": "CRITICAL", "color": "red" }, "warning": { "text": "WARNING", "color": "orange" } } }] }] }] },
-      "options": { "showHeader": true, "cellHeight": "sm" }
+      "description": "Security alerts firing now.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "A",
+          "expr": "count by (severity, category, alertname) (ALERTS{security=\"true\",alertstate=\"firing\"})",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "severity": "Severity",
+              "alertname": "Detection",
+              "category": "Category",
+              "Value": "Instances"
+            },
+            "indexByName": {
+              "severity": 0,
+              "alertname": 1,
+              "category": 2,
+              "Value": 3
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 31,
+      "gridPos": {
+        "x": 17,
+        "y": 63,
+        "w": 7,
+        "h": 9
+      }
     },
     {
-      "id": 13,
-      "type": "stat",
-      "title": "04  /  UNIFI FEED HEALTH",
-      "description": "A successful gateway read and Loki delivery must be observed within 15 minutes, even when there are no threats.",
-      "gridPos": { "x": 0, "y": 42, "w": 6, "h": 7 },
-      "datasource": { "type": "loki", "uid": "ffbp5mct1w0lcb" },
-      "targets": [{ "refId": "A", "expr": "sum(absent_over_time({job=\"unifi_ips_health\",source=\"unifi\"} |= \"status=ok\" [15m])) or vector(0)", "queryType": "instant", "editorMode": "code" }],
-      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }, "mappings": [{ "type": "value", "options": { "0": { "text": "REPORTING", "color": "green" }, "1": { "text": "STALE", "color": "red" } } }] }, "overrides": [] },
-      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center" }
+      "id": 32,
+      "type": "row",
+      "title": "06 / SENSOR COVERAGE",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
     },
     {
-      "id": 14,
+      "type": "table",
+      "title": "SENSOR PODS READY",
+      "description": "Per-node sensors that are scheduled vs actually ready. A gap means a node is unwatched.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "A",
+          "expr": "sum by (daemonset) (kube_daemonset_status_number_ready{daemonset=~\"crowdsec-agent|falco|promtail|node-exporter\"})",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "B",
+          "expr": "sum by (daemonset) (kube_daemonset_status_desired_number_scheduled{daemonset=~\"crowdsec-agent|falco|promtail|node-exporter\"})",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "daemonset": "Sensor",
+              "Value #A": "Ready",
+              "Value #B": "Desired"
+            },
+            "indexByName": {
+              "daemonset": 0,
+              "Value #A": 1,
+              "Value #B": 2
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 33,
+      "gridPos": {
+        "x": 0,
+        "y": 73,
+        "w": 8,
+        "h": 7
+      }
+    },
+    {
       "type": "bargauge",
-      "title": "UNIFI THREATS BY OUTCOME & SCOPE",
-      "description": "Gateway IDS/IPS records in the selected range. Public sources can go on the map; local and unknown sources stay in this view.",
-      "gridPos": { "x": 6, "y": 42, "w": 18, "h": 7 },
-      "datasource": { "type": "loki", "uid": "ffbp5mct1w0lcb" },
-      "targets": [{ "refId": "A", "expr": "sum by (action, scope) (count_over_time({job=\"unifi_ips\",source=\"unifi\"} | logfmt | __error__=\"\" [$__range]))", "queryType": "instant", "editorMode": "code", "legendFormat": "{{action}} / {{scope}}" }],
-      "fieldConfig": { "defaults": { "min": 0, "decimals": 0, "color": { "mode": "fixed", "fixedColor": "light-red" } }, "overrides": [] },
-      "options": { "orientation": "horizontal", "displayMode": "gradient", "namePlacement": "left", "showUnfilled": true }
+      "title": "FEED FRESHNESS (LAST 30 MIN)",
+      "description": "Records received per feed. Zero means the feed is down, not that nothing happened.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"unifi_ips_health\"} |= \"status=ok\" [30m])) or vector(0)",
+          "queryType": "instant",
+          "legendFormat": "UniFi collector heartbeats"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "B",
+          "expr": "sum(count_over_time({source=\"syscall\"}[30m])) or vector(0)",
+          "queryType": "instant",
+          "legendFormat": "Falco events"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "C",
+          "expr": "sum(count_over_time({job=\"kube-audit\"}[30m])) or vector(0)",
+          "queryType": "instant",
+          "legendFormat": "Kube audit"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "D",
+          "expr": "sum(count_over_time({job=\"syslog\"}[30m])) or vector(0)",
+          "queryType": "instant",
+          "legendFormat": "Syslog"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "E",
+          "expr": "sum(count_over_time({source_type=\"endpoint\"} |= \"soc_heartbeat\" [30m])) or vector(0)",
+          "queryType": "instant",
+          "legendFormat": "Fleet heartbeats"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "F",
+          "expr": "sum(count_over_time({namespace=\"envoy-gateway-system\", container=\"envoy\"} [5m])) or vector(0)",
+          "queryType": "instant",
+          "legendFormat": "Envoy access log (5m)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#73bf69"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0,
+          "links": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "namePlacement": "left",
+        "sizing": "auto",
+        "minVizHeight": 14,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 34,
+      "gridPos": {
+        "x": 8,
+        "y": 73,
+        "w": 8,
+        "h": 7
+      }
     },
     {
-      "id": 15,
-      "type": "logs",
-      "title": "UNIFI IDS/IPS EVENT TRAIL",
-      "description": "Recent gateway events; the event ID allows correlation in the original UniFi console. Client names and IP addresses are intentionally omitted.",
-      "gridPos": { "x": 0, "y": 49, "w": 24, "h": 10 },
-      "datasource": { "type": "loki", "uid": "ffbp5mct1w0lcb" },
-      "targets": [{ "refId": "A", "expr": "{job=\"unifi_ips\",source=\"unifi\"} | logfmt | line_format `{{.severity}} · {{.action}} · {{.scope}} · origin {{.country}} · event {{.event_id}}`", "queryType": "range", "editorMode": "code", "maxLines": 100 }],
-      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true, "dedupStrategy": "none" }
+      "type": "table",
+      "title": "SCRAPE HEALTH",
+      "description": "Prometheus scrape status per sensor (1 = up).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "A",
+          "expr": "min by (job) (up{job=~\"crowdsec|crowdsec-agents|crowdsec-envoy-bouncer|falco|falcosidekick|promtail\"})",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "job": "Source",
+              "Value": "Up"
+            },
+            "indexByName": {
+              "job": 0,
+              "Value": 1
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Up"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "UP",
+                        "color": "#73bf69"
+                      },
+                      "0": {
+                        "text": "DOWN",
+                        "color": "#ff466f"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 35,
+      "gridPos": {
+        "x": 16,
+        "y": 73,
+        "w": 8,
+        "h": 7
+      }
     }
   ]
 }

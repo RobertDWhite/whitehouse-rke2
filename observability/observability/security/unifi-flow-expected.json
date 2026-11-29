@@ -1,0 +1,30 @@
+[
+  {
+    "id": "llmnr-as-emule-kad",
+    "match": {"sig_prefix": "ET P2P eMule KAD", "src_port": 5355, "dst_port": 5355},
+    "owner": "Robert",
+    "expires": "2027-02-28T00:00:00Z",
+    "evidence": "Port 5355 to 5355 is LLMNR name resolution from desktop clients; the eMule KAD signatures match its packet shape. No eMule clients are in use."
+  },
+  {
+    "id": "nfs-rpc-root-reply",
+    "match": {"sig_id": 2100498, "dst_port": 2049},
+    "owner": "Robert",
+    "expires": "2027-02-28T00:00:00Z",
+    "evidence": "Cluster NFS clients talking to the NAS on 2049; RPC replies carrying uid 0 trip the legacy 'id check returned root' web signature. The IPS blocks these flows, so check NFS mounts if it recurs."
+  },
+  {
+    "id": "plex-403-response",
+    "match": {"sig_prefix": "GPL WEB_SERVER 403 Forbidden", "src_port": 32400},
+    "owner": "Robert",
+    "expires": "2027-02-28T00:00:00Z",
+    "evidence": "Plex Media Server (port 32400) answering a client with HTTP 403; the signature flags the response, not an attack."
+  },
+  {
+    "id": "nas-qbittorrent-dht",
+    "match": {"sig": "ET P2P BitTorrent DHT ping request", "src_port": 40545},
+    "owner": "Robert",
+    "expires": "2027-02-28T00:00:00Z",
+    "evidence": "qBittorrent on the NAS listens on 40545; DHT pings from that port are its peer discovery."
+  }
+]

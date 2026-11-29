@@ -63,8 +63,18 @@ spec:
                 log_level: info
                 format: |
                   {{- range $Alert := . -}}
+                  {{- $method := "" -}}{{- $status := "" -}}{{- $uris := "" -}}{{- $ua := "" -}}
+                  {{- range $Alert.Meta -}}
+                  {{- $v := .Value | trimAll "[]" | replace "\"" "" -}}
+                  {{- if eq .Key "method" }}{{ $method = $v }}{{ end -}}
+                  {{- if eq .Key "status" }}{{ $status = $v }}{{ end -}}
+                  {{- if eq .Key "target_uri" }}{{ $uris = $v }}{{ end -}}
+                  {{- if eq .Key "user_agent" }}{{ $ua = $v }}{{ end -}}
+                  {{- end -}}
+                  {{- $fqdn := GetMeta $Alert "target_fqdn" | uniq | join "," -}}
                   {{- range .Decisions -}}
-                  {"streams":[{"stream":{"job":"crowdsec_decisions","source":"rke2-whitehouse"},"values":[[  "{{ now | unixEpoch }}000000000","country={{ $Alert.Source.Cn }} asname={{ $Alert.Source.AsName }} asnumber={{ $Alert.Source.AsNumber }} lat={{ $Alert.Source.Latitude }} lon={{ $Alert.Source.Longitude }} iprange={{ $Alert.Source.Range }} scenario={{ .Scenario }} type={{ .Type }} duration={{ .Duration }} scope={{ .Scope }} ip={{ .Value }}"]]}]}
+                  {{- $line := printf "country=%s asname=%s asnumber=%s lat=%v lon=%v iprange=%s scenario=%s type=%s duration=%s scope=%s ip=%s origin=%s events=%s fqdn=%s method=%s status=%s uris=%s ua=%s machine=%s alert_uuid=%s" $Alert.Source.Cn (toJson $Alert.Source.AsName) (toJson $Alert.Source.AsNumber) $Alert.Source.Latitude $Alert.Source.Longitude $Alert.Source.Range (toJson .Scenario) (toJson .Type) (toJson .Duration) (toJson .Scope) (toJson .Value) (toJson .Origin) (toJson $Alert.EventsCount) (toJson $fqdn) (toJson $method) (toJson $status) (toJson (trunc 1500 $uris)) (toJson (trunc 300 $ua)) (toJson $Alert.MachineID) (toJson $Alert.UUID) -}}
+                  {"streams":[{"stream":{"job":"crowdsec_decisions","source":"rke2-whitehouse"},"values":[["{{ now | unixEpoch }}000000000",{{ $line | toJson }}]]}]}
                   {{ end -}}
                   {{- end -}}
                 url: http://loki.observability.svc.cluster.local:3100/loki/api/v1/push

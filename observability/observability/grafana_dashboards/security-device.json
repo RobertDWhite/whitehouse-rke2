@@ -1,0 +1,860 @@
+{
+  "uid": "security-device",
+  "title": "Security Device Investigation",
+  "description": "Blocked traffic to and from one inside address, its signatures, peers and Kubernetes identity.",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": [
+    "soc",
+    "security"
+  ],
+  "editable": false,
+  "timezone": "browser",
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "refresh": "",
+  "links": [
+    {
+      "title": "Threat Command",
+      "type": "link",
+      "url": "/d/security-threat-command/security-threat-command",
+      "keepTime": true
+    },
+    {
+      "title": "IP investigation",
+      "type": "link",
+      "url": "/d/security-ip/security-ip",
+      "keepTime": true
+    },
+    {
+      "title": "Device investigation",
+      "type": "link",
+      "url": "/d/security-device/security-device",
+      "keepTime": true
+    },
+    {
+      "title": "Runtime evidence (SOC)",
+      "type": "link",
+      "url": "/d/security-soc/security-soc",
+      "keepTime": true
+    },
+    {
+      "title": "Security posture",
+      "type": "link",
+      "url": "/d/security-operations",
+      "keepTime": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "textbox",
+        "name": "device",
+        "label": "Device IP",
+        "description": "Inside address to investigate (exact).",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "",
+            "value": ""
+          }
+        ],
+        "hide": 0
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "# DEVICE INVESTIGATION · `${device}`\nWhat the gateway blocked to or from one inside address, and what it is in Kubernetes when it is a cluster address. Reviewed false positives show their registry id in *Reviewed as*."
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      }
+    },
+    {
+      "type": "table",
+      "title": "KUBERNETES IDENTITY",
+      "description": "LoadBalancer service, pod or node with this IP (kube-state-metrics, current).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "A",
+          "expr": "kube_service_status_load_balancer_ingress{ip=\"${device}\"}",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "B",
+          "expr": "kube_pod_info{pod_ip=\"${device}\", host_network=\"false\"}",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ffbp5qeorery8b"
+          },
+          "refId": "C",
+          "expr": "kube_node_info{internal_ip=\"${device}\"}",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "uid": true,
+              "origin_prometheus": true,
+              "host_ip": true,
+              "pod_ip": true,
+              "created_by_kind": true,
+              "created_by_name": true,
+              "host_network": true,
+              "priority_class": true,
+              "ip": true,
+              "internal_ip": true,
+              "kernel_version": true,
+              "kubelet_version": true,
+              "kubeproxy_version": true,
+              "os_image": true,
+              "provider_id": true,
+              "container_runtime_version": true,
+              "pod_cidr": true,
+              "system_uuid": true
+            },
+            "renameByName": {
+              "namespace": "Namespace",
+              "service": "Service",
+              "pod": "Pod",
+              "node": "Node"
+            },
+            "indexByName": {
+              "namespace": 0,
+              "service": 1,
+              "pod": 2,
+              "node": 3
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 8,
+        "h": 5
+      }
+    },
+    {
+      "type": "stat",
+      "title": "BLOCKED ATTEMPTS",
+      "description": "Attempts to or from this device the gateway dropped.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(sum_over_time({job=\"unifi_flows\"} |= `\"${device}\"` | json | local_ip=\"${device}\" or src_ip=\"${device}\" or dst_ip=\"${device}\" | unwrap count [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794f2",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 8,
+        "y": 3,
+        "w": 4,
+        "h": 5
+      }
+    },
+    {
+      "type": "stat",
+      "title": "IPS HITS",
+      "description": "IPS signature blocks involving this device.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"unifi_flows\"} |= `\"${device}\"` | json | local_ip=\"${device}\" or src_ip=\"${device}\" or dst_ip=\"${device}\" | policy=\"signature\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              },
+              {
+                "color": "#fade2a",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 4,
+        "h": 5
+      }
+    },
+    {
+      "type": "stat",
+      "title": "REMOTE PEERS",
+      "description": "Distinct internet addresses in its blocked flows.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "count(sum by (remote_ip) (count_over_time({job=\"unifi_flows\"} |= `\"${device}\"` | json | local_ip=\"${device}\" or src_ip=\"${device}\" or dst_ip=\"${device}\" | remote_ip!=\"\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#b877d9",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 16,
+        "y": 3,
+        "w": 4,
+        "h": 5
+      }
+    },
+    {
+      "type": "stat",
+      "title": "NAMES SEEN",
+      "description": "Client names UniFi reported for this address (more than one = DHCP reuse).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "count(sum by (local_name) (count_over_time({job=\"unifi_flows\"} |= `\"${device}\"` | json | local_ip=\"${device}\" or src_ip=\"${device}\" or dst_ip=\"${device}\" | local_ip=\"${device}\" | local_name!=\"\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794f2",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 20,
+        "y": 3,
+        "w": 4,
+        "h": 5
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "BLOCKED OVER TIME",
+      "description": "Blocked attempts by layer and direction. Regular spikes = scheduled jobs; a new steady stream = something changed.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (policy, scope) (sum_over_time({job=\"unifi_flows\"} |= `\"${device}\"` | json | local_ip=\"${device}\" or src_ip=\"${device}\" or dst_ip=\"${device}\" | unwrap count [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{scope}} · {{policy}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal"
+            },
+            "barAlignment": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "IPS SIGNATURES",
+      "description": "Signatures involving this device with both ends. A suppression for the SID + port fixes a false positive; add it to the registry once reviewed.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (sig, sig_id, src_ip, dst_ip, dst_port, fp) (count_over_time({job=\"unifi_flows\"} |= `\"${device}\"` | json | local_ip=\"${device}\" or src_ip=\"${device}\" or dst_ip=\"${device}\" | policy=\"signature\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "sig": "Signature",
+              "sig_id": "SID",
+              "src_ip": "From",
+              "dst_ip": "To",
+              "dst_port": "Port",
+              "fp": "Reviewed as",
+              "Value": "Flows"
+            },
+            "indexByName": {
+              "sig": 0,
+              "src_ip": 1,
+              "dst_ip": 2,
+              "dst_port": 3,
+              "Value": 4,
+              "fp": 5,
+              "sig_id": 6
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "From"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Investigate",
+                    "url": "/d/security-ip/security-ip?var-ip=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "To"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Investigate",
+                    "url": "/d/security-ip/security-ip?var-ip=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Flows"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 10
+      }
+    },
+    {
+      "type": "table",
+      "title": "BLOCKED PEERS",
+      "description": "Who it talked to (or who talked to it) when blocked. Internet peers link to IP investigation.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(40, sum by (scope, policy, remote_ip, remote_country, dst_domain, proto, dst_port) (sum_over_time({job=\"unifi_flows\"} |= `\"${device}\"` | json | local_ip=\"${device}\" or src_ip=\"${device}\" or dst_ip=\"${device}\" | unwrap count [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "scope": "Scope",
+              "policy": "Layer",
+              "remote_ip": "Internet peer",
+              "remote_country": "CC",
+              "dst_domain": "Domain",
+              "proto": "Proto",
+              "dst_port": "Port",
+              "Value": "Attempts"
+            },
+            "indexByName": {
+              "scope": 0,
+              "policy": 1,
+              "remote_ip": 2,
+              "remote_country": 3,
+              "dst_domain": 4,
+              "proto": 5,
+              "dst_port": 6,
+              "Value": 7
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Internet peer"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Investigate",
+                    "url": "/d/security-ip/security-ip?var-ip=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Attempts"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 9,
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 10
+      }
+    },
+    {
+      "type": "logs",
+      "title": "RAW FLOW RECORDS",
+      "description": "Normalized UniFi flow records (expand a line for every field).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "{job=\"unifi_flows\"} |= `\"${device}\"` | json | local_ip=\"${device}\" or src_ip=\"${device}\" or dst_ip=\"${device}\"",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      },
+      "id": 10,
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 10
+      }
+    }
+  ]
+}

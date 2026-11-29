@@ -1,0 +1,1199 @@
+{
+  "uid": "security-ip",
+  "title": "Security IP Investigation",
+  "description": "Everything one address did across UniFi, CrowdSec and Envoy, with reputation links.",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": [
+    "soc",
+    "security"
+  ],
+  "editable": false,
+  "timezone": "browser",
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "",
+  "links": [
+    {
+      "title": "Threat Command",
+      "type": "link",
+      "url": "/d/security-threat-command/security-threat-command",
+      "keepTime": true
+    },
+    {
+      "title": "IP investigation",
+      "type": "link",
+      "url": "/d/security-ip/security-ip",
+      "keepTime": true
+    },
+    {
+      "title": "Device investigation",
+      "type": "link",
+      "url": "/d/security-device/security-device",
+      "keepTime": true
+    },
+    {
+      "title": "Runtime evidence (SOC)",
+      "type": "link",
+      "url": "/d/security-soc/security-soc",
+      "keepTime": true
+    },
+    {
+      "title": "Security posture",
+      "type": "link",
+      "url": "/d/security-operations",
+      "keepTime": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "textbox",
+        "name": "ip",
+        "label": "IP address",
+        "description": "Address to investigate (exact).",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "",
+            "value": ""
+          }
+        ],
+        "hide": 0
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "# IP INVESTIGATION · `${ip}`\nEverything this address did across the gateway (UniFi), the web edge (CrowdSec, Envoy) in the selected window. **Reputation:** [CrowdSec CTI](https://app.crowdsec.net/cti/${ip}) · [AbuseIPDB](https://www.abuseipdb.com/check/${ip}) · [GreyNoise](https://viz.greynoise.io/ip/${ip}) · [Shodan](https://www.shodan.io/host/${ip}) · [ipinfo](https://ipinfo.io/${ip}) (opening a link sends the address to that service)."
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "GATEWAY BLOCKS",
+      "description": "Connection attempts involving this address that UniFi dropped.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(sum_over_time({job=\"unifi_flows\"} |= `\"${ip}\"` | json | src_ip=\"${ip}\" or dst_ip=\"${ip}\" | unwrap count [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794f2",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 5,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "CROWDSEC DECISIONS",
+      "description": "Ban decisions for this address.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"crowdsec_decisions\"} |= `${ip}` | logfmt | ip=\"${ip}\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              },
+              {
+                "color": "#fade2a",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 5,
+        "y": 4,
+        "w": 5,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "WEB REQUESTS",
+      "description": "Requests from this address through Envoy Gateway.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time({namespace=\"envoy-gateway-system\", container=\"envoy\"} |= `\"downstream_remote_address\":\"${ip}:` | json code=\"response_code\", host=\"[\\\":authority\\\"]\", path=\"[\\\"x-envoy-origin-path\\\"]\", method=\"method\", ua=\"[\\\"user-agent\\\"]\", bytes=\"bytes_sent\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794f2",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 10,
+        "y": 4,
+        "w": 5,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "ANSWERED 2XX",
+      "description": "Requests from this address that got a successful response.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum(count_over_time({namespace=\"envoy-gateway-system\", container=\"envoy\"} |= `\"downstream_remote_address\":\"${ip}:` | json code=\"response_code\", host=\"[\\\":authority\\\"]\", path=\"[\\\"x-envoy-origin-path\\\"]\", method=\"method\", ua=\"[\\\"user-agent\\\"]\", bytes=\"bytes_sent\" | code=~\"2..\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              },
+              {
+                "color": "#ff9830",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 15,
+        "y": 4,
+        "w": 5,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "HOSTS TOUCHED",
+      "description": "Distinct virtual hosts this address requested.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "count(sum by (host) (count_over_time({namespace=\"envoy-gateway-system\", container=\"envoy\"} |= `\"downstream_remote_address\":\"${ip}:` | json code=\"response_code\", host=\"[\\\":authority\\\"]\", path=\"[\\\"x-envoy-origin-path\\\"]\", method=\"method\", ua=\"[\\\"user-agent\\\"]\", bytes=\"bytes_sent\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794f2",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 20,
+        "y": 4,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "ACTIVITY TIMELINE",
+      "description": "Gateway blocks, web requests by status class and ban decisions over time. Look for requests that continue after a ban, or 2xx right before one.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (policy) (sum_over_time({job=\"unifi_flows\"} |= `\"${ip}\"` | json | src_ip=\"${ip}\" or dst_ip=\"${ip}\" | unwrap count [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "gateway: {{policy}}"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "B",
+          "expr": "sum by (code) (count_over_time({namespace=\"envoy-gateway-system\", container=\"envoy\"} |= `\"downstream_remote_address\":\"${ip}:` | json code=\"response_code\", host=\"[\\\":authority\\\"]\", path=\"[\\\"x-envoy-origin-path\\\"]\", method=\"method\", ua=\"[\\\"user-agent\\\"]\", bytes=\"bytes_sent\" | label_format code=`{{ substr 0 1 .code }}xx` [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "web: {{code}}"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "C",
+          "expr": "sum(count_over_time({job=\"crowdsec_decisions\"} |= `${ip}` | logfmt | ip=\"${ip}\" [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "crowdsec ban"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal"
+            },
+            "barAlignment": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "crowdsec ban"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ff466f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "web: 2xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73bf69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "web: 4xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#fade2a"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "web: 5xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ff9830"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 8
+      }
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "GATEWAY (UNIFI)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "BLOCKED FLOWS",
+      "description": "What this address tried (or what tried to reach it), which device was on the other end and which layer blocked it.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (direction, policy, local_name, local_ip, proto, dst_port, service, sig) (sum_over_time({job=\"unifi_flows\"} |= `\"${ip}\"` | json | src_ip=\"${ip}\" or dst_ip=\"${ip}\" | unwrap count [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "direction": "Direction",
+              "policy": "Layer",
+              "local_name": "Our device",
+              "local_ip": "Device IP",
+              "proto": "Proto",
+              "dst_port": "Port",
+              "service": "Service",
+              "sig": "IPS signature",
+              "Value": "Attempts"
+            },
+            "indexByName": {
+              "direction": 0,
+              "policy": 1,
+              "local_name": 2,
+              "local_ip": 3,
+              "proto": 4,
+              "dst_port": 5,
+              "service": 6,
+              "sig": 7,
+              "Value": 8
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Device IP"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Investigate device",
+                    "url": "/d/security-device/security-device?var-device=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Attempts"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 9,
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 14,
+        "h": 9
+      }
+    },
+    {
+      "type": "table",
+      "title": "GEOGRAPHY & NETWORK",
+      "description": "Location from the local GeoLite2 database (UniFi) and CrowdSec's AS / range enrichment.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (remote_country, remote_lat, remote_lon) (count_over_time({job=\"unifi_flows\"} |= `\"${ip}\"` | json | src_ip=\"${ip}\" or dst_ip=\"${ip}\" [$__range]))",
+          "queryType": "instant"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "B",
+          "expr": "sum by (country, asname, asnumber, iprange) (count_over_time({job=\"crowdsec_decisions\"} |= `${ip}` | logfmt | ip=\"${ip}\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "remote_country": "Country (UniFi)",
+              "remote_lat": "Lat",
+              "remote_lon": "Lon",
+              "country": "Country (CrowdSec)",
+              "asname": "AS name",
+              "asnumber": "ASN",
+              "iprange": "Range",
+              "Value #A": "Flows",
+              "Value #B": "Decisions"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 10,
+      "gridPos": {
+        "x": 14,
+        "y": 17,
+        "w": 10,
+        "h": 9
+      }
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "WEB EDGE (ENVOY & CROWDSEC)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "REQUESTS BY HOST & PATH",
+      "description": "What it asked for and what it got. 2xx on admin, login or API paths is the thing to chase.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(50, sum by (host, method, path, code) (count_over_time({namespace=\"envoy-gateway-system\", container=\"envoy\"} |= `\"downstream_remote_address\":\"${ip}:` | json code=\"response_code\", host=\"[\\\":authority\\\"]\", path=\"[\\\"x-envoy-origin-path\\\"]\", method=\"method\", ua=\"[\\\"user-agent\\\"]\", bytes=\"bytes_sent\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "host": "Host",
+              "method": "Method",
+              "path": "Path",
+              "code": "Status",
+              "Value": "Requests"
+            },
+            "indexByName": {
+              "host": 0,
+              "method": 1,
+              "path": 2,
+              "code": 3,
+              "Value": 4
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^2..$",
+                      "result": {
+                        "color": "#ff9830"
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^4..$",
+                      "result": {
+                        "color": "#73bf69"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 12,
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 14,
+        "h": 10
+      }
+    },
+    {
+      "type": "table",
+      "title": "CROWDSEC DECISIONS",
+      "description": "Why it was banned: scenario, targeted host, methods, statuses and sample URIs from the alert (decisions made before the template upgrade lack the context columns).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "sum by (scenario, fqdn, method, status, uris, ua) (count_over_time({job=\"crowdsec_decisions\"} |= `${ip}` | logfmt | ip=\"${ip}\" [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "scenario": "Scenario",
+              "fqdn": "Host",
+              "method": "Methods",
+              "status": "Statuses",
+              "uris": "Sample URIs",
+              "ua": "User agent",
+              "Value": "Decisions"
+            },
+            "indexByName": {
+              "scenario": 0,
+              "fqdn": 1,
+              "status": 2,
+              "method": 3,
+              "uris": 4,
+              "ua": 5,
+              "Value": 6
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 13,
+      "gridPos": {
+        "x": 14,
+        "y": 27,
+        "w": 10,
+        "h": 10
+      }
+    },
+    {
+      "type": "table",
+      "title": "USER AGENTS",
+      "description": "User agents this address presented.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "topk(10, sum by (ua) (count_over_time({namespace=\"envoy-gateway-system\", container=\"envoy\"} |= `\"downstream_remote_address\":\"${ip}:` | json code=\"response_code\", host=\"[\\\":authority\\\"]\", path=\"[\\\"x-envoy-origin-path\\\"]\", method=\"method\", ua=\"[\\\"user-agent\\\"]\", bytes=\"bytes_sent\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "ua": "User agent",
+              "Value": "Requests"
+            },
+            "indexByName": {
+              "ua": 0,
+              "Value": 1
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "inspect": true
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73bf69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "id": 14,
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 24,
+        "h": 5
+      }
+    },
+    {
+      "type": "logs",
+      "title": "RAW ACCESS LOG",
+      "description": "Original Envoy access-log lines for this address.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ffbp5mct1w0lcb"
+          },
+          "refId": "A",
+          "expr": "{namespace=\"envoy-gateway-system\", container=\"envoy\"} |= `\"downstream_remote_address\":\"${ip}:`",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      },
+      "id": 15,
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 10
+      }
+    }
+  ]
+}

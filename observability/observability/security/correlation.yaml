@@ -1,0 +1,48 @@
+# CrowdSec ban -> Envoy access-log correlation (see security/correlate.py).
+# Stateless: reads and writes Loki only, no credentials or volume.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: security-correlator
+  namespace: observability
+spec:
+  schedule: '*/5 * * * *'
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 180
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 240
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: correlator
+              image: registry.internal.white.fm/misp-dashboard:20261104-1@sha256:22968567324ffe23ed420d02a96498ef95de73ff95b8063c8ed5f296b727e956
+              command: [python3, -B, /correlator/correlate.py]
+              env:
+                - name: LOKI_URL
+                  value: http://loki.observability.svc.cluster.local:3100
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {memory: 128Mi}
+              volumeMounts:
+                - {name: code, mountPath: /correlator, readOnly: true}
+          volumes:
+            - name: code
+              configMap:
+                name: security-correlator

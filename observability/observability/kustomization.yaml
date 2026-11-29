@@ -15,6 +15,7 @@ resources:
   - 13b-config-alertmanager-ntfy.yaml
   - 04-config-unpoller.yaml
   - security/unifi-ips.yaml
+  - security/correlation.yaml
   - 24-config-grafana-dashboard-provider.yaml
   - 25-config-grafana-datasources.yaml
 
@@ -108,6 +109,10 @@ configMapGenerator:
   - name: unifi-ips-collector
     files:
       - collector.py=security/unifi_ips.py
+      - expected.json=security/unifi-flow-expected.json
+  - name: security-correlator
+    files:
+      - correlate.py=security/correlate.py
   - name: security-host-bootstrap
     files:
       - configure-host.sh=security/configure-host.sh
@@ -115,6 +120,8 @@ configMapGenerator:
     files:
       - security-soc.json=grafana_dashboards/security-soc.json
       - security-threat-command.json=grafana_dashboards/security-threat-command.json
+      - security-ip.json=grafana_dashboards/security-ip.json
+      - security-device.json=grafana_dashboards/security-device.json
   - name: observability-grafana-dashboards
     files:
       - ingress-nginx-14314-rev2.json=grafana_dashboards/ingress-nginx-14314-rev2.json

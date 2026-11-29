@@ -24,7 +24,9 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 180
+      # Longhorn re-attach on another node can take ~90s; a 7-day flow backfill
+      # takes a few more minutes. concurrencyPolicy Forbid prevents overlap.
+      activeDeadlineSeconds: 540
       template:
         spec:
           restartPolicy: Never
