@@ -1,0 +1,34 @@
+# FileBot watcher sidecar: posts AMC moves/failures to n8n and accepts retry
+# requests from n8n on :5801.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-filebot-n8n
+  namespace: media
+spec:
+  podSelector:
+    matchLabels:
+      app: filebot
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: n8n
+          podSelector:
+            matchLabels:
+              app: n8n
+      ports:
+        - port: 5801
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: n8n
+          podSelector:
+            matchLabels:
+              app: n8n
+      ports:
+        - port: 5678
+          protocol: TCP

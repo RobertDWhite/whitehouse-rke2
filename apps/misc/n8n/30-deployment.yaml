@@ -1,0 +1,138 @@
+# n8n with Git as the source of truth for workflows.
+#
+# The import-workflows init container loads every file in workflows/ (mounted
+# from the n8n-workflows ConfigMap) into the database on each start, then
+# publishes or unpublishes each one to match its "active" flag. A UI edit to a
+# managed workflow lasts only until the next rollout: export it with
+# scripts/export-workflow.sh and commit the file. Workflows with no file in
+# workflows/ are left alone.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: n8n
+  namespace: n8n
+  labels:
+    app: n8n
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: n8n
+  template:
+    metadata:
+      labels:
+        app: n8n
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: import-workflows
+          image: docker.io/n8nio/n8n
+          command: ["/bin/sh", "/scripts/import-workflows.sh"]
+          envFrom:
+            - configMapRef:
+                name: n8n-env
+          env:
+            - name: N8N_ENCRYPTION_KEY
+              valueFrom: {secretKeyRef: {name: n8n-core, key: N8N_ENCRYPTION_KEY}}
+            - name: DB_POSTGRESDB_PASSWORD
+              valueFrom: {secretKeyRef: {name: n8n-core, key: DB_POSTGRESDB_PASSWORD}}
+            - name: N8N_INSTANCE_OWNER_EMAIL
+              valueFrom: {secretKeyRef: {name: n8n-core, key: N8N_INSTANCE_OWNER_EMAIL}}
+            - name: N8N_INSTANCE_OWNER_PASSWORD_HASH
+              valueFrom: {secretKeyRef: {name: n8n-core, key: N8N_INSTANCE_OWNER_PASSWORD_HASH}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: home, mountPath: /home/node/.n8n}
+            - {name: cache, mountPath: /home/node/.cache}
+            - {name: tmp, mountPath: /tmp}
+            - {name: workflows, mountPath: /workflows, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+      containers:
+        - name: n8n
+          image: docker.io/n8nio/n8n
+          args: ["start"]
+          ports:
+            - name: http
+              containerPort: 5678
+          envFrom:
+            - configMapRef:
+                name: n8n-env
+            # Workflow inputs (API keys, ntfy topics, signing key). Code nodes
+            # read them through $env, so the database holds no credentials.
+            - secretRef:
+                name: n8n-workflow-env
+          env:
+            - name: N8N_ENCRYPTION_KEY
+              valueFrom: {secretKeyRef: {name: n8n-core, key: N8N_ENCRYPTION_KEY}}
+            - name: DB_POSTGRESDB_PASSWORD
+              valueFrom: {secretKeyRef: {name: n8n-core, key: DB_POSTGRESDB_PASSWORD}}
+            - name: N8N_INSTANCE_OWNER_EMAIL
+              valueFrom: {secretKeyRef: {name: n8n-core, key: N8N_INSTANCE_OWNER_EMAIL}}
+            - name: N8N_INSTANCE_OWNER_PASSWORD_HASH
+              valueFrom: {secretKeyRef: {name: n8n-core, key: N8N_INSTANCE_OWNER_PASSWORD_HASH}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet: {path: /healthz/readiness, port: 5678}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: 5678}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: home, mountPath: /home/node/.n8n}
+            - {name: cache, mountPath: /home/node/.cache}
+            - {name: tmp, mountPath: /tmp}
+            - {name: workflows, mountPath: /workflows, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+      volumes:
+        - name: home
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: workflows
+          configMap:
+            name: n8n-workflows
+        - name: scripts
+          configMap:
+            name: n8n-scripts
+            defaultMode: 0555
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: n8n
+  namespace: n8n
+spec:
+  selector:
+    app: n8n
+  ports:
+    - name: http
+      port: 5678
+      targetPort: 5678
