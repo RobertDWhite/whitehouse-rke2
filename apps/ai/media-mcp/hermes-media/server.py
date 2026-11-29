@@ -403,7 +403,13 @@ async def call_tool(name, arguments):
                 return result({"status": f"{key} must be an integer from 1 to {MAX_ITEMS}"}, error=True)
         async with upstream() as session:
             return result(await call_upstream(session, name, arguments))
-    except (ValidationError, ValueError):
+    except ValidationError as exc:
+        # Report schema guidance, never the supplied values (which can be private).
+        errors = [{"field": ".".join(map(str, item["loc"])), "type": item["type"]}
+                  for item in exc.errors(include_input=False, include_url=False)]
+        return result({"status": "invalid tool arguments", "errors": errors,
+                       "guidance": "Use the tool input schema; correct the arguments before retrying."}, error=True)
+    except ValueError:
         return result({"status": "invalid tool arguments"}, error=True)
     except FileNotFoundError:
         return result({"status": "directory or file not found"}, error=True)
