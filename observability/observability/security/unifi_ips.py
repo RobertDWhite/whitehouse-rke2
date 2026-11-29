@@ -121,6 +121,50 @@ def normalize(row, geo_db):
     return identifier, int(row["timestamp"]), line
 
 
+def n8n_candidate(row):
+    """Public-source event for the n8n triage webhook, or None.
+
+    Unlike the Loki line, this includes the source address: n8n enriches it
+    and asks for a Block/Ignore decision.
+    """
+    parameters = row.get("parameters") or {}
+    source = parameters.get("SRC_IP") or {}
+    try:
+        address = ipaddress.ip_address(source.get("id") or source.get("name") or "")
+    except ValueError:
+        return None
+    address = getattr(address, "ipv4_mapped", None) or address
+    if not address.is_global or address.is_multicast or address.is_reserved:
+        return None
+    destination = (parameters.get("DST_IP") or {}).get("id")
+    return {
+        "id": row.get("id") or row.get("external_id"),
+        "ts": int(row["timestamp"]),
+        "src_ip": str(address),
+        "dst_ip": destination if isinstance(destination, str) else None,
+        "severity": row.get("severity") or "UNKNOWN",
+        "action": {"THREAT_BLOCKED": "blocked", "THREAT_DETECTED": "detected"}.get(row.get("event"), "other"),
+        "title": row.get("title_raw"),
+    }
+
+
+def forward_to_n8n(candidates):
+    """Best effort: Loki stays the record; n8n only drives notifications."""
+    url, token = os.environ.get("N8N_IPS_WEBHOOK_URL"), os.environ.get("N8N_WEBHOOK_TOKEN")
+    if not (url and token and candidates):
+        return 0
+    request = Request(url, data=json.dumps({"events": candidates}).encode(), headers={
+        "Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    try:
+        with urlopen(request, timeout=15) as response:
+            if response.status // 100 != 2:
+                raise OSError(f"HTTP {response.status}")
+    except OSError as error:
+        print(f"UniFi IPS: n8n forward failed ({len(candidates)} events): {type(error).__name__}")
+        return 0
+    return len(candidates)
+
+
 def push(streams):
     request = Request(os.environ["LOKI_PUSH_URL"], data=json.dumps({"streams": streams}).encode(),
                       headers={"Content-Type": "application/json"})
@@ -141,7 +185,11 @@ def main(check=False):
         floor = end_ms - 7 * DAY_MS + 600_000
         start_ms = max(floor, checkpoint[0] - 600_000) if checkpoint else floor
         with maxminddb.open_database(GEO_DB) as geo_db:
-            events = {event[0]: event for event in (normalize(row, geo_db) for row in UniFi().events(start_ms, end_ms))}
+            rows = {}
+            for row in UniFi().events(start_ms, end_ms):
+                event = normalize(row, geo_db)
+                rows[event[0]] = (event, row)
+            events = {key: event for key, (event, _) in rows.items()}
         new = [event for event in sorted(events.values(), key=lambda row: row[1:])
                if not database.execute("SELECT 1 FROM sent WHERE id=?", (event[0],)).fetchone()]
         mapped = sum(" lon=- " not in row[2] for row in new)
@@ -155,7 +203,12 @@ def main(check=False):
             database.executemany("INSERT INTO sent VALUES (?, ?)", [(key, stamp) for key, stamp, _ in new])
             database.execute("INSERT OR REPLACE INTO cursor VALUES (1, ?)", (end_ms,))
             database.execute("DELETE FROM sent WHERE timestamp_ms < ?", (floor,))
-        print(f"UniFi IPS: {len(events)} records read; {len(new)} new; {mapped} geolocated public origins")
+            candidates = [c for c in (n8n_candidate(rows[key][1]) for key, _, _ in new) if c]
+            forwarded = forward_to_n8n(candidates)
+        else:
+            forwarded = 0
+        print(f"UniFi IPS: {len(events)} records read; {len(new)} new; {mapped} geolocated public origins; "
+              f"{forwarded} forwarded to n8n")
 
 
 if __name__ == "__main__":
