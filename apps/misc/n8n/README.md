@@ -77,11 +77,12 @@ Machine callers authenticate with bearer tokens:
    with an **Undo** link. A daily run at 04:15 removes blocks older than
    `SEC_BLOCK_DAYS`. Group members added by hand get the same expiry.
 
-**Blocking is off until configured.** It needs a UniFi account that can edit
-firewall groups (`UNIFI_USERNAME`/`UNIFI_PASSWORD` in the Secret), an address
-group, and a firewall policy that drops traffic from that group. Put the
-group's `_id` in `UNIFI_BLOCK_GROUP_ID`. Until then, Block reports that blocking is not
-configured.
+**UniFi setup** (created 2026-11-29): address group `n8n-blocklist`
+(`UNIFI_BLOCK_GROUP_ID`) and seven BLOCK policies named
+`n8n blocklist -> <zone>`, one for each pair from External to Internal, Cluster,
+IoT, Dmz, Hotspot, Vpn and Gateway. Each one is first in its zone pair, ahead of the port-forward
+and HomeKit allows. n8n signs in with the Home Assistant UniFi account
+(`UNIFI_USERNAME`/`UNIFI_PASSWORD` in the Secret). Only IPv4 is blocked.
 
 ## Media: FileBot events and clean-audio (`mediaFilebotEvt1`)
 
