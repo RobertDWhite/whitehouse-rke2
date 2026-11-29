@@ -21,12 +21,35 @@ data:
       # 90%, which trips Loki's WAL disk guard, flips the ingester read-only
       # and makes every push fail 500 "Ingester is shutting down".
       retention_period: 720h
+      # Default 30d1h rejects Grafana "last 30 days" instant queries whose
+      # binary operations push the evaluated length a hair past 721h.
+      max_query_length: 31d
       otlp_config:
         resource_attributes:
           attributes_config:
             - action: index_label
               attributes:
                 - service.name
+
+    # Query performance. Every query is split into 1h sub-queries, so a
+    # 30-day panel fans out to ~720 of them; with result caching off and the
+    # default 4 workers, the always-on kiosk dashboards starved everything
+    # else and security-threat-command panels timed out. Cache split results
+    # (range and instant) so refreshes only recompute the newest hour.
+    querier:
+      max_concurrent: 12
+
+    query_range:
+      cache_results: true
+      results_cache:
+        cache:
+          embedded_cache:
+            enabled: true
+            max_size_mb: 256
+      cache_instant_metric_results: true
+      # Align instant-query splits to the split interval so their cached
+      # sub-results are reusable across refreshes.
+      instant_metric_query_split_align: true
 
     common:
       path_prefix: /loki
