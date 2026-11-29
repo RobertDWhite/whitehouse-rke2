@@ -1,0 +1,564 @@
+{
+  "id": "mediaFilebotEvt1",
+  "name": "Media: FileBot events and clean-audio",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "id": "2f6c6134-bf8d-5dbc-a3f3-2be7cc4f57d0",
+      "name": "FileBot watcher",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "media/filebot",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "411bb66b-da84-5755-a5ce-8d611a2e6399"
+    },
+    {
+      "id": "32be70f2-0a9f-50ea-9399-b567edea35f1",
+      "name": "Parse events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// FileBot watcher sidecar -> one item per AMC event.\nconst out = [];\nfor (const item of $input.all()) {\n  if (!bearerOk(item.json.headers, env('INBOUND_TOKEN_FILEBOT'))) {\n    console.log('Rejected FileBot webhook call: missing or wrong bearer token');\n    continue;\n  }\n  for (const e of (item.json.body && item.json.body.events) || []) {\n    if (!['moved', 'failed', 'skipped', 'run_failed'].includes(e.event)) continue;\n    out.push({ json: {\n      event: e.event,\n      source: e.source || null,\n      dest: e.dest || null,\n      reason: e.reason || null,\n      tail: Array.isArray(e.tail) ? e.tail.slice(-6) : [],\n      at: e.at || new Date().toISOString(),\n    } });\n  }\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "da20879f-af3c-5cbf-9571-04b7a3e7621e",
+      "name": "Event type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "269ca8c6-0c19-5206-9c90-7bcadf133f57",
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "moved",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "moved"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "304685ab-aa4f-5449-98df-209930c74170",
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "failed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "failed"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "81bc4189-27fe-5927-82ba-f7a90d61024b",
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "skipped",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "skipped"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "0a2496b7-e11f-5e69-87b5-d9629fb010cf",
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "run_failed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "run_failed"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "53cd3ecc-99cb-5542-a7fc-032709e40a34",
+      "name": "Start clean-audio dry run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        -120
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// ---- minimal MCP (streamable HTTP) client for clean-audio-mcp ----\nconst mcpCall = async (tool, args) => {\n  const url = env('CLEAN_AUDIO_MCP_URL');\n  const base = {\n    Authorization: `Bearer ${env('CLEAN_AUDIO_MCP_TOKEN')}`,\n    Accept: 'application/json, text/event-stream',\n    'Content-Type': 'application/json',\n  };\n  const post = (body, session) => helpers.httpRequest({\n    method: 'POST', url, body: JSON.stringify(body), json: false, returnFullResponse: true, timeout: 60000,\n    headers: session ? { ...base, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : base,\n  });\n  const parse = (res) => {\n    const raw = res.body;\n    if (raw && typeof raw === 'object' && !Buffer.isBuffer(raw)) return raw;\n    const text = Buffer.isBuffer(raw) ? raw.toString() : String(raw || '');\n    if (text.trim().startsWith('{')) return JSON.parse(text);\n    const events = text.split('\\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);\n    for (const data of events.reverse()) {\n      const msg = JSON.parse(data);\n      if (msg.id !== undefined) return msg;\n    }\n    throw new Error('no JSON-RPC response from clean-audio-mcp');\n  };\n  const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {\n    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'n8n', version: '1' } } });\n  const session = init.headers['mcp-session-id'];\n  await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, session);\n  const msg = parse(await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: tool, arguments: args } }, session));\n  if (msg.error) throw new Error(msg.error.message || 'MCP error');\n  const result = msg.result || {};\n  const text = (result.content || []).map((c) => c.text || '').join('');\n  if (result.isError) throw new Error(text || `${tool} failed`);\n  let value = result.structuredContent !== undefined ? result.structuredContent : null;\n  if (value && typeof value === 'object' && Object.keys(value).length === 1 && 'result' in value) value = value.result;\n  if (value === null) {\n    try { value = JSON.parse(text); } catch (e) { value = text; }\n  }\n  if (value && typeof value === 'object' && value.error) throw new Error(String(value.error));\n  return value;\n};\n// FileBot writes under /output (the Media share); clean-audio mounts the\n// same share at Plex's paths.\nconst LIBRARY_ROOTS = [\n  ['/output/Movies/', '/movies/', 'movies'],\n  ['/output/Documentaries (Movies)/', '/documentaries_movies/', 'movies'],\n  ['/output/TV Shows/', '/tv/', 'tv'],\n  ['/output/Documentaries (Series)/', '/documentaries_series/', 'tv'],\n];\nconst toCleanAudioPath = (dest) => {\n  for (const [from, to, kind] of LIBRARY_ROOTS) {\n    if (String(dest).startsWith(from)) return { path: to + String(dest).slice(from.length), kind };\n  }\n  return null;\n};\nconst titleOf = (path) => String(path).split('/').filter(Boolean).slice(-2, -1)[0] || String(path).split('/').pop();\n// ---- end MCP client ----\n// New library file -> clean-audio dry run (transcribe + report, writes nothing).\nconst mode = env('CLEAN_AUDIO_ON_IMPORT', 'movies');\nconst out = [];\nfor (const { json } of $input.all()) {\n  const target = toCleanAudioPath(json.dest);\n  if (!target || !/\\.(mkv|mp4|m4v|avi|mov|ts|webm)$/i.test(target.path)) continue;\n  if (mode === 'off' || (mode === 'movies' && target.kind !== 'movies')) continue;\n  try {\n    const job = await mcpCall('clean_start', { path: target.path, dry_run: true });\n    out.push({ json: { path: target.path, title: titleOf(target.path), job_id: job.job_id, polls: 0 } });\n  } catch (error) {\n    // e.g. a job is already queued for this file; nothing to follow.\n    console.log(`clean_start for ${target.path} failed: ${errText(error)}`);\n  }\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "00670dd4-059d-5037-9d46-f3895e8b7c34",
+      "name": "Wait",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        980,
+        -120
+      ],
+      "parameters": {
+        "amount": "={{ Number($env.CLEAN_AUDIO_POLL_MINUTES || 3) }}",
+        "unit": "minutes"
+      },
+      "webhookId": "7e849408-0b08-5452-a10c-0bfcd06e1531"
+    },
+    {
+      "id": "0e1895a1-5fd3-5736-bb24-f1099b03a22a",
+      "name": "Check job",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        -120
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// ---- minimal MCP (streamable HTTP) client for clean-audio-mcp ----\nconst mcpCall = async (tool, args) => {\n  const url = env('CLEAN_AUDIO_MCP_URL');\n  const base = {\n    Authorization: `Bearer ${env('CLEAN_AUDIO_MCP_TOKEN')}`,\n    Accept: 'application/json, text/event-stream',\n    'Content-Type': 'application/json',\n  };\n  const post = (body, session) => helpers.httpRequest({\n    method: 'POST', url, body: JSON.stringify(body), json: false, returnFullResponse: true, timeout: 60000,\n    headers: session ? { ...base, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : base,\n  });\n  const parse = (res) => {\n    const raw = res.body;\n    if (raw && typeof raw === 'object' && !Buffer.isBuffer(raw)) return raw;\n    const text = Buffer.isBuffer(raw) ? raw.toString() : String(raw || '');\n    if (text.trim().startsWith('{')) return JSON.parse(text);\n    const events = text.split('\\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);\n    for (const data of events.reverse()) {\n      const msg = JSON.parse(data);\n      if (msg.id !== undefined) return msg;\n    }\n    throw new Error('no JSON-RPC response from clean-audio-mcp');\n  };\n  const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {\n    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'n8n', version: '1' } } });\n  const session = init.headers['mcp-session-id'];\n  await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, session);\n  const msg = parse(await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: tool, arguments: args } }, session));\n  if (msg.error) throw new Error(msg.error.message || 'MCP error');\n  const result = msg.result || {};\n  const text = (result.content || []).map((c) => c.text || '').join('');\n  if (result.isError) throw new Error(text || `${tool} failed`);\n  let value = result.structuredContent !== undefined ? result.structuredContent : null;\n  if (value && typeof value === 'object' && Object.keys(value).length === 1 && 'result' in value) value = value.result;\n  if (value === null) {\n    try { value = JSON.parse(text); } catch (e) { value = text; }\n  }\n  if (value && typeof value === 'object' && value.error) throw new Error(String(value.error));\n  return value;\n};\n// FileBot writes under /output (the Media share); clean-audio mounts the\n// same share at Plex's paths.\nconst LIBRARY_ROOTS = [\n  ['/output/Movies/', '/movies/', 'movies'],\n  ['/output/Documentaries (Movies)/', '/documentaries_movies/', 'movies'],\n  ['/output/TV Shows/', '/tv/', 'tv'],\n  ['/output/Documentaries (Series)/', '/documentaries_series/', 'tv'],\n];\nconst toCleanAudioPath = (dest) => {\n  for (const [from, to, kind] of LIBRARY_ROOTS) {\n    if (String(dest).startsWith(from)) return { path: to + String(dest).slice(from.length), kind };\n  }\n  return null;\n};\nconst titleOf = (path) => String(path).split('/').filter(Boolean).slice(-2, -1)[0] || String(path).split('/').pop();\n// ---- end MCP client ----\n// Poll the dry-run job; \"next\" routes to report, wait again, or give up.\nconst polls = Number($json.polls || 0) + 1;\nlet status = 'unknown';\nlet error = null;\nlet summary = null;\ntry {\n  const res = await mcpCall('clean_status', { job_id: $json.job_id });\n  const job = res.job || (Array.isArray(res.jobs) ? res.jobs.find((j) => j.id === $json.job_id) : res) || {};\n  status = job.status || 'unknown';\n  error = job.error || null;\n  summary = (job.result && job.result.summary) || null;\n} catch (e) {\n  error = errText(e);\n}\nconst done = ['done', 'finished', 'completed', 'failed', 'cancelled'].includes(status);\nconst next = done ? 'report' : polls >= Number(env('CLEAN_AUDIO_MAX_POLLS', '80')) ? 'give_up' : 'wait';\nreturn { json: { ...$json, polls, status, error, summary, next } };\n",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "33b359d2-1743-539b-82b8-218a416cb22b",
+      "name": "Finished?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1420,
+        -120
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "0e7000ab-d5f3-5810-8030-bcf736a87f6d",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "report",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "report"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "a59ca4e1-054c-512f-b98a-2640fe789331",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "wait",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "wait"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "825c0f8f-c5d5-52cc-af09-b9b904e604d4",
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "give_up",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "give_up"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f8182f53-a53a-580a-a6fa-1bb5334999a1",
+      "name": "Notify report (Write link)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        -240
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// ---- minimal MCP (streamable HTTP) client for clean-audio-mcp ----\nconst mcpCall = async (tool, args) => {\n  const url = env('CLEAN_AUDIO_MCP_URL');\n  const base = {\n    Authorization: `Bearer ${env('CLEAN_AUDIO_MCP_TOKEN')}`,\n    Accept: 'application/json, text/event-stream',\n    'Content-Type': 'application/json',\n  };\n  const post = (body, session) => helpers.httpRequest({\n    method: 'POST', url, body: JSON.stringify(body), json: false, returnFullResponse: true, timeout: 60000,\n    headers: session ? { ...base, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : base,\n  });\n  const parse = (res) => {\n    const raw = res.body;\n    if (raw && typeof raw === 'object' && !Buffer.isBuffer(raw)) return raw;\n    const text = Buffer.isBuffer(raw) ? raw.toString() : String(raw || '');\n    if (text.trim().startsWith('{')) return JSON.parse(text);\n    const events = text.split('\\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);\n    for (const data of events.reverse()) {\n      const msg = JSON.parse(data);\n      if (msg.id !== undefined) return msg;\n    }\n    throw new Error('no JSON-RPC response from clean-audio-mcp');\n  };\n  const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {\n    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'n8n', version: '1' } } });\n  const session = init.headers['mcp-session-id'];\n  await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, session);\n  const msg = parse(await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: tool, arguments: args } }, session));\n  if (msg.error) throw new Error(msg.error.message || 'MCP error');\n  const result = msg.result || {};\n  const text = (result.content || []).map((c) => c.text || '').join('');\n  if (result.isError) throw new Error(text || `${tool} failed`);\n  let value = result.structuredContent !== undefined ? result.structuredContent : null;\n  if (value && typeof value === 'object' && Object.keys(value).length === 1 && 'result' in value) value = value.result;\n  if (value === null) {\n    try { value = JSON.parse(text); } catch (e) { value = text; }\n  }\n  if (value && typeof value === 'object' && value.error) throw new Error(String(value.error));\n  return value;\n};\n// FileBot writes under /output (the Media share); clean-audio mounts the\n// same share at Plex's paths.\nconst LIBRARY_ROOTS = [\n  ['/output/Movies/', '/movies/', 'movies'],\n  ['/output/Documentaries (Movies)/', '/documentaries_movies/', 'movies'],\n  ['/output/TV Shows/', '/tv/', 'tv'],\n  ['/output/Documentaries (Series)/', '/documentaries_series/', 'tv'],\n];\nconst toCleanAudioPath = (dest) => {\n  for (const [from, to, kind] of LIBRARY_ROOTS) {\n    if (String(dest).startsWith(from)) return { path: to + String(dest).slice(from.length), kind };\n  }\n  return null;\n};\nconst titleOf = (path) => String(path).split('/').filter(Boolean).slice(-2, -1)[0] || String(path).split('/').pop();\n// ---- end MCP client ----\n// Dry run finished -> Matrix with the hit summary and a signed \"Write clean audio\" link.\nlet message;\nlet actions = [];\nlet title = `Clean audio report: ${$json.title}`;\nlet priority = 3;\nif ($json.status !== 'done' && $json.status !== 'finished' && $json.status !== 'completed') {\n  title = `Clean audio dry run ${$json.status}: ${$json.title}`;\n  message = $json.error || `Job ${$json.job_id} ended with status ${$json.status}.`;\n  priority = 4;\n} else {\n  let report = {};\n  try {\n    report = await mcpCall('clean_report', { job_id: $json.job_id, limit: 300 });\n  } catch (error) {\n    report = { summary: `Report unavailable: ${errText(error)}` };\n  }\n  const result = report.result || report;\n  const hits = Array.isArray(result.hits) ? result.hits : [];\n  const words = {};\n  hits.forEach((h) => { const w = String(h.word || h.text || '').toLowerCase(); if (w) words[w] = (words[w] || 0) + 1; });\n  const top = Object.entries(words).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([w, n]) => `${w} ×${n}`).join(', ');\n  const unresolved = (result.unresolved_subtitle_cues || []).length;\n  message = [\n    $json.summary || `${result.hits_total !== undefined ? result.hits_total : hits.length} hit(s)`,\n    top && !$json.summary ? `Most frequent: ${top}` : null,\n    unresolved ? `${unresolved} subtitle cue(s) need a manual look (clean_report job_id=${$json.job_id}).` : null,\n    `Job ${$json.job_id}`,\n  ].filter(Boolean).join('\\n');\n  actions = [{ action: 'http', label: 'Write clean audio',\n      url: actionUrl('media/action', { a: 'write', path: $json.path }) }];\n}\nawait notify('MEDIA', { title, message: message.slice(0, 3500), priority, tags: ['mute'], actions });\nreturn { json: { path: $json.path, job_id: $json.job_id, status: $json.status, notified: true } };\n",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "211ae6f1-e1ed-5296-a723-dac9fc2dccd1",
+      "name": "Notify still running",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// Dry run still not finished after CLEAN_AUDIO_MAX_POLLS checks.\nawait notify('MEDIA', {\n  title: `Clean audio still ${$json.status}: ${$json.title}`, priority: 2, tags: ['hourglass'],\n  message: `Stopped following job ${$json.job_id} after ${$json.polls} checks. Clean-audio still posts the result to the Matrix Media room.`,\n});\nreturn { json: { job_id: $json.job_id, gave_up: true } };\n",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "7268e0dd-a5dd-5a86-836c-f3b19f5af821",
+      "name": "Notify failure (Retry link)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        160
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// AMC failure/skip -> Matrix with a signed Retry link (removes the file from\n// AMC's exclude list so the next AMC pass, within 5 minutes, tries again).\nfor (const { json } of $input.all()) {\n  const name = json.source ? json.source.split('/').pop() : 'AMC run';\n  const lines = [];\n  if (json.event === 'skipped') {\n    lines.push('Skipped: a file with that name is already in the library.');\n    lines.push('Delete or rename the library copy first if this one should replace it, then retry.');\n  } else if (json.event === 'run_failed') {\n    lines.push('The AMC run failed without naming a file.');\n  } else {\n    lines.push('Failed to process.');\n  }\n  if (json.reason) lines.push(`Reason: ${json.reason}`);\n  if (json.source) lines.push(`Source: ${json.source}`);\n  if (json.tail && json.tail.length) lines.push('', ...json.tail);\n  const actions = json.source && json.source.startsWith('/output/complete/')\n    ? [{ action: 'http', label: 'Retry',\n      url: actionUrl('media/action', { a: 'retry', path: json.source }) }]\n    : [];\n  actions.push({ action: 'view', label: 'FileBot', url: 'https://filebot.internal.white.fm' });\n  await notify('MEDIA', {\n    title: `FileBot ${json.event.replace('_', ' ')}: ${name}`.slice(0, 200),\n    message: lines.join('\\n').slice(0, 3500),\n    priority: json.event === 'skipped' ? 3 : 4,\n    tags: ['warning'],\n    actions,\n  });\n}\nreturn [{ json: { notified: $input.all().length } }];\n"
+      }
+    },
+    {
+      "id": "b743045d-7279-5a13-841a-33b093ff42ed",
+      "name": "Action link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {
+        "httpMethod": [
+          "GET",
+          "POST"
+        ],
+        "path": "media/action",
+        "responseMode": "responseNode",
+        "options": {},
+        "multipleMethods": true
+      },
+      "webhookId": "cac62dee-cbbb-5f12-8d68-1104345ca236"
+    },
+    {
+      "id": "abd91d26-6f11-58fb-9660-cd96477dcc56",
+      "name": "Confirmation page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        380
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// GET on a button link (from Matrix): show what will happen and a button that\n// POSTs the same signed link. Nothing changes on GET, so link previews are safe.\nconst q = $json.query || {};\nconst describe = {\n  block: () => [`Block ${q.ip}?`, `Adds ${q.ip} to the UniFi block group for ${env('SEC_BLOCK_DAYS', '30')} days.`, 'Block'],\n  unblock: () => [`Unblock ${q.ip}?`, `Removes ${q.ip} from the UniFi block group.`, 'Unblock'],\n  ignore: () => [`Ignore ${q.ip}?`, `No alerts about ${q.ip} for ${env('SEC_IGNORE_DAYS', '7')} days.`, 'Ignore'],\n  retry: () => ['Retry in FileBot?', `Removes ${q.path} from the AMC exclude list so the next pass processes it again.`, 'Retry'],\n  write: () => ['Write clean audio?', `Writes the clean audio tracks for ${q.path}.`, 'Write clean audio'],\n};\nconst problem = verifySigned(q);\nif (problem || !describe[q.a]) {\n  const why = problem || 'unknown action';\n  return { json: { status: 403, message: why, html: page('Link not valid', `Rejected: ${why}.`) } };\n}\nconst [title, body, label] = describe[q.a]();\nconst query = Object.entries(q).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\nconst form = `<form method=\"post\" action=\"?${escHtml(query)}\"><button type=\"submit\">${escHtml(label)}</button></form>`;\nreturn { json: { status: 200, message: title, html: page(title, body, form) } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "notes": "GET only shows a confirm button; the action runs on POST.",
+      "notesInFlow": true
+    },
+    {
+      "id": "47d15a3a-a35c-58dd-8c24-cc485fd67e2f",
+      "name": "Verify link and run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        580
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// ---- minimal MCP (streamable HTTP) client for clean-audio-mcp ----\nconst mcpCall = async (tool, args) => {\n  const url = env('CLEAN_AUDIO_MCP_URL');\n  const base = {\n    Authorization: `Bearer ${env('CLEAN_AUDIO_MCP_TOKEN')}`,\n    Accept: 'application/json, text/event-stream',\n    'Content-Type': 'application/json',\n  };\n  const post = (body, session) => helpers.httpRequest({\n    method: 'POST', url, body: JSON.stringify(body), json: false, returnFullResponse: true, timeout: 60000,\n    headers: session ? { ...base, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : base,\n  });\n  const parse = (res) => {\n    const raw = res.body;\n    if (raw && typeof raw === 'object' && !Buffer.isBuffer(raw)) return raw;\n    const text = Buffer.isBuffer(raw) ? raw.toString() : String(raw || '');\n    if (text.trim().startsWith('{')) return JSON.parse(text);\n    const events = text.split('\\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);\n    for (const data of events.reverse()) {\n      const msg = JSON.parse(data);\n      if (msg.id !== undefined) return msg;\n    }\n    throw new Error('no JSON-RPC response from clean-audio-mcp');\n  };\n  const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {\n    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'n8n', version: '1' } } });\n  const session = init.headers['mcp-session-id'];\n  await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, session);\n  const msg = parse(await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: tool, arguments: args } }, session));\n  if (msg.error) throw new Error(msg.error.message || 'MCP error');\n  const result = msg.result || {};\n  const text = (result.content || []).map((c) => c.text || '').join('');\n  if (result.isError) throw new Error(text || `${tool} failed`);\n  let value = result.structuredContent !== undefined ? result.structuredContent : null;\n  if (value && typeof value === 'object' && Object.keys(value).length === 1 && 'result' in value) value = value.result;\n  if (value === null) {\n    try { value = JSON.parse(text); } catch (e) { value = text; }\n  }\n  if (value && typeof value === 'object' && value.error) throw new Error(String(value.error));\n  return value;\n};\n// FileBot writes under /output (the Media share); clean-audio mounts the\n// same share at Plex's paths.\nconst LIBRARY_ROOTS = [\n  ['/output/Movies/', '/movies/', 'movies'],\n  ['/output/Documentaries (Movies)/', '/documentaries_movies/', 'movies'],\n  ['/output/TV Shows/', '/tv/', 'tv'],\n  ['/output/Documentaries (Series)/', '/documentaries_series/', 'tv'],\n];\nconst toCleanAudioPath = (dest) => {\n  for (const [from, to, kind] of LIBRARY_ROOTS) {\n    if (String(dest).startsWith(from)) return { path: to + String(dest).slice(from.length), kind };\n  }\n  return null;\n};\nconst titleOf = (path) => String(path).split('/').filter(Boolean).slice(-2, -1)[0] || String(path).split('/').pop();\n// ---- end MCP client ----\n// Phone button -> verify the signed link, then retry FileBot or write clean audio.\nconst q = $json.query || {};\nconst reply = (status, message) => ({ json: { status, message, html: page(status < 300 ? 'Done' : 'Not done', message) } });\nconst problem = verifySigned(q);\nif (problem) return reply(403, `Rejected: ${problem}`);\nconst path = String(q.path || '');\nif (q.a === 'retry') {\n  if (!path.startsWith('/output/complete/') || path.includes('/../')) return reply(400, 'Rejected: path outside the AMC input folder');\n  try {\n    const res = await helpers.httpRequest({\n      method: 'POST', url: `${env('FILEBOT_WATCH_URL')}/retry`, json: true, timeout: 15000,\n      headers: { Authorization: `Bearer ${env('FILEBOT_WATCH_TOKEN')}` }, body: { path },\n    });\n    const msg = res.removed\n      ? 'Removed from the AMC exclude list; FileBot retries it on its next pass (within 5 minutes).'\n      : 'It was not on the exclude list; FileBot will pick it up on its next pass if it is still in the input folder.';\n    await notify('MEDIA', { title: `Retrying ${path.split('/').pop()}`.slice(0, 200), priority: 2, tags: ['repeat'], message: msg });\n    return reply(200, msg);\n  } catch (error) {\n    return reply(502, `Retry failed: ${errText(error)}`);\n  }\n}\nif (q.a === 'write') {\n  try {\n    const job = await mcpCall('clean_start', { path, dry_run: false });\n    const msg = `Clean audio queued (job ${job.job_id}). Clean-audio posts to the Matrix Media room when it is written.`;\n    await notify('MEDIA', { title: `Writing clean audio: ${titleOf(path)}`, priority: 2, tags: ['mute'], message: msg });\n    return reply(200, msg);\n  } catch (error) {\n    return reply(502, `clean_start failed: ${errText(error)}`);\n  }\n}\nreturn reply(400, 'Rejected: unknown action');\n",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "a9c37e95-ce14-5a42-8eaa-98aab3d809ca",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        520,
+        480
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": "={{ $json.status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "FileBot watcher": {
+      "main": [
+        [
+          {
+            "node": "Parse events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse events": {
+      "main": [
+        [
+          {
+            "node": "Event type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Event type": {
+      "main": [
+        [
+          {
+            "node": "Start clean-audio dry run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify failure (Retry link)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify failure (Retry link)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify failure (Retry link)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start clean-audio dry run": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Check job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check job": {
+      "main": [
+        [
+          {
+            "node": "Finished?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finished?": {
+      "main": [
+        [
+          {
+            "node": "Notify report (Write link)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify still running",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action link": {
+      "main": [
+        [
+          {
+            "node": "Confirmation page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Verify link and run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmation page": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify link and run": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "description": "FileBot watcher events -> new library files get a clean-audio dry run and a Matrix report with a signed Write link; AMC failures get a Matrix notice with a signed Retry link."
+  }
+}

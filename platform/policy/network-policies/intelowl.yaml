@@ -206,3 +206,27 @@ spec:
     ports:
     - protocol: TCP
       port: 5672
+---
+# n8n security triage → IntelOwl API (analyze_observable, job results)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-n8n
+  namespace: intelowl
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: intelowl-web
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: n8n
+      podSelector:
+        matchLabels:
+          app: n8n
+    ports:
+    - protocol: TCP
+      port: 80

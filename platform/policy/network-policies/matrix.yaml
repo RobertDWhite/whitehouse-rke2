@@ -133,6 +133,29 @@ spec:
         - {protocol: TCP, port: 9000}
 
 ---
+# n8n → Hookshot (n8n-security / n8n-media webhooks)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-n8n-hookshot
+  namespace: matrix
+spec:
+  podSelector:
+    matchLabels:
+      app: matrix-hookshot
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: n8n
+          podSelector:
+            matchLabels:
+              app: n8n
+      ports:
+        - {protocol: TCP, port: 9000}
+
+---
 # Politics daily digest → Hookshot encrypted-room webhook
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
