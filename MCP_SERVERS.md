@@ -1,6 +1,6 @@
 # MCP services
 
-These 14 services are deployed by this repository. Prefer their MCP tools for the corresponding task instead of rebuilding API requests or using a browser. Read the server's instructions and tool schema before use; the live tool list is authoritative.
+These 15 services are deployed by this repository. Prefer their MCP tools for the corresponding task instead of rebuilding API requests or using a browser. Read the server's instructions and tool schema before use; the live tool list is authoritative.
 
 All endpoints below use streamable HTTP and bearer authentication. The internal addresses require LAN or tailnet access. Credentials belong in private local client configuration, never in this document or other plaintext files committed to Git.
 
@@ -20,6 +20,7 @@ All endpoints below use streamable HTTP and bearer authentication. The internal 
 | `media` | Plex/Tautulli activity and libraries; Radarr, Sonarr, Prowlarr, Readarr, Bazarr, and LazyLibrarian search and management | `https://media-mcp.internal.white.fm/mcp` | `apps/ai/media-mcp/11-secret.sops.yaml`: `MCP_TOKEN` |
 | `clean-audio` | Inspect media dialogue and manage clean-audio/subtitle jobs, reports, word lists, and sidecars | `https://clean-audio-mcp.internal.white.fm/mcp` | `apps/ai/clean-audio-mcp/11-secret.sops.yaml`: `MCP_TOKEN` |
 | `sdr` | Radio recordings, transcripts, repeaters, APRS packets/stations, activity, hardware health, storage, and alerts; read-only | `https://sdr-mcp.internal.white.fm/mcp` | `apps/radio/sdr-research/22-secret.sops.yaml`: `mcp-token` |
+| `action1` | Action1 RMM endpoints, missing patches, vulnerabilities, software inventory, reports; confirm-gated update installs, reboots, and library scripts | `https://action1-mcp.internal.white.fm/mcp` | `apps/ai/action1-mcp/11-secret.sops.yaml`: `MCP_TOKEN` |
 
 ## Choosing a source
 
