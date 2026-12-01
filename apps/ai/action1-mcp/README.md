@@ -22,7 +22,7 @@ In-cluster [MCP](https://modelcontextprotocol.io) server for the
 | Key | Meaning |
 | --- | --- |
 | `MCP_TOKEN` | Bearer token clients send to `/mcp`. |
-| `ACTION1_CLIENT_ID` / `ACTION1_CLIENT_SECRET` | Action1 API credential (console → Configuration → API Credentials). Tools return a "not configured" error while empty. |
+| `ACTION1_CLIENT_ID` / `ACTION1_CLIENT_SECRET` | Action1 API credential; source of truth is the 1Password item "action1 api" (RKE2 vault). |
 | `ACTION1_REGION` | `na`, `na-2`, `eu`, `uk` or `au`. |
 | `ACTION1_ORG_ID` | Optional default organization id, so tools can omit `org_id`. |
 
