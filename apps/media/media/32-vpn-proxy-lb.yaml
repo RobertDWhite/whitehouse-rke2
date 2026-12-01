@@ -1,0 +1,193 @@
+# Priority front for the vpn-proxy pool (27/28/29-vpn-proxy-backends-*.sops.yaml).
+#
+# Consumers keep using vpn-proxy.media:8888 (HTTP proxy). That
+# Service now selects these HAProxy pods, which send everything to the fastest
+# backend and fail over down the list in order when it stops working.
+#
+# Order is from a 2026-12-01 benchmark through each tunnel (generate_204 latency,
+# 50MB download): proton-us-il ~100ms / ~150Mbps, proton-us-ga ~200ms / ~155Mbps,
+# pia-montreal ~130ms / ~100Mbps, pia-chicago ~95ms / ~50-110Mbps,
+# proton-se ~500ms / ~95Mbps, pia-auto (gluetun's built-in PIA list) last.
+#
+# The health check is end to end: a plain-HTTP GET for generate_204 *through* the
+# backend's proxy, so a backend whose tunnel is dead fails within ~20s even
+# while its proxy port still accepts connections. A backend Service with no
+# Ready pods rejects connections, which also fails the check.
+#
+# No SOCKS5: gluetun only offers Shadowsocks (SHADOWSOCKS=off), so :1080 never
+# had a listener behind it, even before this front existed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vpn-proxy-lb
+  namespace: media
+data:
+  haproxy.cfg: |
+    global
+      log stdout format raw local0 notice
+
+    defaults
+      mode tcp
+      log global
+      option tcplog
+      option dontlognull
+      timeout connect 5s
+      timeout client 1h
+      timeout server 1h
+      timeout tunnel 1h
+      timeout check 8s
+      default-server init-addr last,libc,none inter 10s fall 2 rise 2 on-marked-down shutdown-sessions
+      option httpchk
+      http-check send meth GET uri http://www.google.com/generate_204 ver HTTP/1.1 hdr Host www.google.com
+      http-check expect status 204
+
+    frontend http_proxy
+      bind :8888
+      default_backend be_http_proxy
+
+
+    # Without "option allbackups" only the first healthy backup takes traffic,
+    # so failover follows the list order.
+    backend be_http_proxy
+      server proton-us-il  vpn-proxy-proton-us-il.media.svc.cluster.local:8888  check
+      server proton-us-ga  vpn-proxy-proton-us-ga.media.svc.cluster.local:8888  check backup
+      server pia-montreal  vpn-proxy-pia-montreal.media.svc.cluster.local:8888  check backup
+      server pia-chicago   vpn-proxy-pia-chicago.media.svc.cluster.local:8888   check backup
+      server proton-se     vpn-proxy-proton-se.media.svc.cluster.local:8888     check backup
+      server pia-auto      vpn-proxy-pia-auto.media.svc.cluster.local:8888      check backup
+
+
+    frontend health
+      bind :8404
+      mode http
+      http-request return status 200 content-type text/plain string "ok" if { nbsrv(be_http_proxy) gt 0 }
+      http-request return status 503 content-type text/plain string "no backend"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vpn-proxy-lb
+  namespace: media
+  labels: {app: vpn-proxy, role: lb}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: vpn-proxy, role: lb}
+  template:
+    metadata:
+      labels: {app: vpn-proxy, role: lb}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-50]
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {app: vpn-proxy, role: lb}
+      containers:
+        - name: haproxy
+          image: haproxy:3.2.28-alpine
+          args: ["-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+          ports:
+            - {name: http-proxy, containerPort: 8888}
+            - {name: health, containerPort: 8404}
+          # Liveness only checks HAProxy itself; "no backend healthy" must not
+          # restart the front, or recovery would be slower, not faster.
+          livenessProbe:
+            tcpSocket: {port: 8888}
+            periodSeconds: 20
+          readinessProbe:
+            tcpSocket: {port: 8888}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 99
+            runAsGroup: 99
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /usr/local/etc/haproxy, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: vpn-proxy-lb}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vpn-proxy
+  namespace: media
+spec:
+  selector: {app: vpn-proxy, role: lb}
+  ports:
+    - {name: http-proxy, port: 8888, targetPort: 8888}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vpn-proxy-proton-us-il
+  namespace: media
+spec:
+  selector: {app: vpn-proxy, vpn-backend: proton-us-il}
+  ports:
+    - {name: http-proxy, port: 8888, targetPort: 8888}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vpn-proxy-proton-us-ga
+  namespace: media
+spec:
+  selector: {app: vpn-proxy, vpn-backend: proton-us-ga}
+  ports:
+    - {name: http-proxy, port: 8888, targetPort: 8888}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vpn-proxy-pia-montreal
+  namespace: media
+spec:
+  selector: {app: vpn-proxy, vpn-backend: pia-montreal}
+  ports:
+    - {name: http-proxy, port: 8888, targetPort: 8888}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vpn-proxy-pia-chicago
+  namespace: media
+spec:
+  selector: {app: vpn-proxy, vpn-backend: pia-chicago}
+  ports:
+    - {name: http-proxy, port: 8888, targetPort: 8888}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vpn-proxy-proton-se
+  namespace: media
+spec:
+  selector: {app: vpn-proxy, vpn-backend: proton-se}
+  ports:
+    - {name: http-proxy, port: 8888, targetPort: 8888}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vpn-proxy-pia-auto
+  namespace: media
+spec:
+  selector: {app: vpn-proxy, vpn-backend: pia-auto}
+  ports:
+    - {name: http-proxy, port: 8888, targetPort: 8888}
