@@ -193,6 +193,8 @@ spec:
                   for dep in deps.get("items", []):
                       name = dep["metadata"]["name"]
                       b = dep["metadata"].get("labels", {}).get("vpn-backend")
+                      if not b:
+                          continue  # the HAProxy front (32-vpn-proxy-lb.yaml), not a tunnel
                       ps = by_backend.get(b, [])
                       if any(pod_ready(p) for p in ps):
                           ready += 1
@@ -215,7 +217,9 @@ spec:
                                       data=body, method="PATCH")
                       print(f"watchdog: {name} unready past grace — restart HTTP {status}", flush=True)
 
-                  print(f"watchdog: {ready}/{len(deps.get('items', []))} backends ready", flush=True)
+                  total = sum(1 for d in deps.get("items", [])
+                              if d["metadata"].get("labels", {}).get("vpn-backend"))
+                  print(f"watchdog: {ready}/{total} backends ready", flush=True)
                   if pool_down:
                       print("watchdog: no backend can reach the internet — failing this Job "
                             "so a human sees it", flush=True)
