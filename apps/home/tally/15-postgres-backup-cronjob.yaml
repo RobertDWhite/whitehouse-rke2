@@ -30,7 +30,7 @@ spec:
                   - matchExpressions:
                       - key: kubernetes.io/hostname
                         operator: NotIn
-                        values: [rke2-node-11, rke2-node-50]
+                        values: [rke2-node-11, rke2-node-13, rke2-node-50]
                       - key: kubernetes.io/arch
                         operator: In
                         values: [amd64]
@@ -47,8 +47,7 @@ spec:
               args:
                 - |
                   umask 077
-                  dir=/nas/Tally/db-backups
-                  mkdir -p "$dir"
+                  dir=/backups
                   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
                   out="$dir/tally-${stamp}.dump"
                   pg_dump --format=custom --no-owner --no-privileges \
@@ -67,8 +66,13 @@ spec:
                   valueFrom:
                     secretKeyRef: {name: tally-env, key: POSTGRES_PASSWORD}
               volumeMounts:
+                # subPath, not the share root: the Personal share's root ACL
+                # denies traversal to uid 1001; the kubelet resolves subPath
+                # as root. Tally/db-backups was created on the NAS (mode 777,
+                # no ACL), same as Riffado/db-backups.
                 - name: nas
-                  mountPath: /nas
+                  mountPath: /backups
+                  subPath: Tally/db-backups
               resources:
                 requests: {cpu: 50m, memory: 64Mi}
                 limits: {memory: 512Mi}
