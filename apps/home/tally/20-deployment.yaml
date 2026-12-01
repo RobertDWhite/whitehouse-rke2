@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tally
+  namespace: tally
+spec:
+  replicas: 1
+  # Stateless (all state is in Postgres); RollingUpdate is safe. Schema
+  # migrations take an advisory lock, so old/new overlap is harmless.
+  selector:
+    matchLabels:
+      app: tally
+  template:
+    metadata:
+      labels:
+        app: tally
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-50]
+      containers:
+        - name: tally
+          image: registry.internal.white.fm/tally
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            # SimpleFIN Bridge allows ~24 requests/day; a sync is 1-3 requests.
+            - name: SYNC_INTERVAL
+              value: 4h
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: tally-env, key: POSTGRES_PASSWORD}
+            - name: DATABASE_URL
+              value: postgres://postgres:$(POSTGRES_PASSWORD)@tally-postgres:5432/tally?sslmode=disable
+            - name: TALLY_API_TOKEN
+              valueFrom:
+                secretKeyRef: {name: tally-env, key: TALLY_API_TOKEN}
+            # Seals the SimpleFIN access URL at rest. Losing it means re-running
+            # SimpleFIN setup, nothing else. Source of truth: 1Password.
+            - name: TALLY_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: tally-env, key: TALLY_SECRET_KEY}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
