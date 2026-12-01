@@ -63,7 +63,12 @@ data:
     PROXY_ADDRESS = os.environ.get("PROXY_ADDRESS", "vpn-proxy.media.svc.cluster.local")
     PROXY_PORT    = os.environ.get("PROXY_PORT", "8888")
     QUERY_LOGS_APP = "Query Logs (Sqlite)"
-    QUERY_LOGS_MAX_DAYS = int(os.environ.get("QUERY_LOGS_MAX_DAYS", "30"))
+    QUERY_LOGS_MAX_DAYS = int(os.environ.get("QUERY_LOGS_MAX_DAYS", "7"))
+    # Hard cap on rows so a burst (e.g. an upstream outage retry storm) cannot
+    # fill the 2Gi PVC before the day-based pruning catches up.
+    QUERY_LOGS_MAX_RECORDS = int(os.environ.get("QUERY_LOGS_MAX_RECORDS", "2000000"))
+    MAX_LOG_FILE_DAYS = os.environ.get("MAX_LOG_FILE_DAYS", "3")
+    MAX_STAT_FILE_DAYS = os.environ.get("MAX_STAT_FILE_DAYS", "30")
 
     # Cluster topology — must match the per-pod LB Services in
     # 23-services-per-pod.yaml (10.99.5.52 + ordinal).
@@ -185,9 +190,12 @@ data:
             cfg = json.loads(raw)
         except Exception:
             cfg = {}
-        if cfg.get("maxLogDays") == QUERY_LOGS_MAX_DAYS:
+        want = {"maxLogDays": QUERY_LOGS_MAX_DAYS,
+                "maxLogRecords": QUERY_LOGS_MAX_RECORDS,
+                "enableVacuum": True}
+        if all(cfg.get(k) == v for k, v in want.items()):
             return True
-        cfg["maxLogDays"] = QUERY_LOGS_MAX_DAYS
+        cfg.update(want)
         cfg.setdefault("enableLogging", True)
         r = S.post(f"{API}/api/apps/config/set",
                    params={"token": token},
@@ -195,7 +203,8 @@ data:
                    timeout=30)
         ok = r.ok and r.json().get("status") == "ok"
         if ok:
-            print(f"set {QUERY_LOGS_APP} maxLogDays={QUERY_LOGS_MAX_DAYS}")
+            print(f"set {QUERY_LOGS_APP} maxLogDays={QUERY_LOGS_MAX_DAYS} "
+                  f"maxLogRecords={QUERY_LOGS_MAX_RECORDS}")
         return ok
 
     def ensure_query_logs(token):
@@ -361,6 +370,22 @@ data:
 
         # Always-on: keep proxy reconciled. Idempotent.
         ensure_outbound_proxy(token)
+        # Always-on: disk hygiene. Each pod has a 2Gi PVC (Longhorn cannot grow
+        # it: node-10's disk is under its 25% free floor). On 2026-12-01 three
+        # of four PVCs hit 100% -- per-query text logs (duplicating the SQLite
+        # query log app) at ~700MB/day during an upstream outage, plus a 1.7GB
+        # querylogs.db -- and technitium-0 crash-looped on ENOSPC at startup.
+        try:
+            S.get(f"{API}/api/settings/set", params={
+                "token": token,
+                "logQueries": "false",
+                "maxLogFileDays": MAX_LOG_FILE_DAYS,
+                "maxStatFileDays": MAX_STAT_FILE_DAYS,
+            }, timeout=30).raise_for_status()
+            print(f"log retention reconciled: logQueries=false "
+                  f"maxLogFileDays={MAX_LOG_FILE_DAYS} maxStatFileDays={MAX_STAT_FILE_DAYS}")
+        except Exception as e:
+            print(f"warn: log retention reconcile failed: {_redact(e)}", file=sys.stderr)
         # Always-on: every pod must forward through dnscrypt-proxy (ODoH).
         # set_settings above only runs on first boot, so pods whose config
         # was reset later silently fell back to full recursion.

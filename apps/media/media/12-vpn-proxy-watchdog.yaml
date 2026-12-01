@@ -22,10 +22,21 @@ metadata:
   name: vpn-proxy-watchdog
   namespace: media
 rules:
+  # One Deployment per VPN backend (27-vpn-proxy-backends.sops.yaml). list
+  # can't be scoped by resourceNames, so patch is scoped separately.
   - apiGroups: [apps]
     resources: [deployments]
-    resourceNames: [vpn-proxy]
-    verbs: [get, patch]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames:
+      - vpn-proxy-pia-auto
+      - vpn-proxy-pia-chicago
+      - vpn-proxy-pia-montreal
+      - vpn-proxy-proton-us-ga
+      - vpn-proxy-proton-us-il
+      - vpn-proxy-proton-se
+    verbs: [patch]
   # Pod age is what tells the watchdog whether vpn-proxy is wedged or merely
   # still starting. resourceNames can't scope a list, so this is namespace-wide
   # read-only on pods.
@@ -115,7 +126,6 @@ spec:
 
                   PROXY  = "http://vpn-proxy.media.svc.cluster.local:8888"
                   NS     = "media"
-                  DEPLOY = "vpn-proxy"
                   ANNOT  = "watchdog.media/restartedAt"
 
                   # vpn-proxy's startupProbe budget is 30 x 10s = 300s. Restarting inside
@@ -155,43 +165,61 @@ spec:
                       t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
                       return (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds()
 
+                  def pod_ready(p):
+                      return any(c.get("type") == "Ready" and c.get("status") == "True"
+                                 for c in p.get("status", {}).get("conditions", []))
+
+                  # The Service load-balances over every Ready backend, so the pool
+                  # probe only fails when no backend works.
                   ok = fail = 0
                   for i in range(3):
                       if probe(): ok += 1
                       else:       fail += 1
                       if i < 2:   time.sleep(5)
-                  print(f"watchdog: ok={ok} fail={fail}", flush=True)
-                  if fail < 2:
-                      sys.exit(0)
+                  pool_down = fail >= 2
+                  print(f"watchdog: pool ok={ok} fail={fail}", flush=True)
 
-                  # Still starting? Leave it alone — this is the loop the old version had.
+                  # Recycle individual backends that have stayed unready past their
+                  # startup grace, at most once per cooldown each. A backend whose
+                  # provider is down just stays out of the Service in the meantime.
                   _, pods = api(f"/api/v1/namespaces/{NS}/pods?labelSelector=app%3Dvpn-proxy")
-                  ages = [a for a in (age(p.get("status", {}).get("startTime"))
-                                      for p in pods.get("items", [])) if a is not None]
-                  if ages and min(ages) < GRACE_SECONDS:
-                      print(f"watchdog: youngest pod is {int(min(ages))}s old, inside the "
-                            f"{GRACE_SECONDS}s startup grace — not restarting", flush=True)
-                      sys.exit(0)
+                  by_backend = {}
+                  for p in pods.get("items", []):
+                      b = p["metadata"].get("labels", {}).get("vpn-backend")
+                      if b:
+                          by_backend.setdefault(b, []).append(p)
+                  _, deps = api(f"/apis/apps/v1/namespaces/{NS}/deployments?labelSelector=app%3Dvpn-proxy")
+                  ready = 0
+                  for dep in deps.get("items", []):
+                      name = dep["metadata"]["name"]
+                      b = dep["metadata"].get("labels", {}).get("vpn-backend")
+                      ps = by_backend.get(b, [])
+                      if any(pod_ready(p) for p in ps):
+                          ready += 1
+                          continue
+                      ages = [a for a in (age(p.get("status", {}).get("startTime")) for p in ps)
+                              if a is not None]
+                      if ages and min(ages) < GRACE_SECONDS:
+                          print(f"watchdog: {name} unready but {int(min(ages))}s old — in grace", flush=True)
+                          continue
+                      last = age(dep.get("spec", {}).get("template", {})
+                                    .get("metadata", {}).get("annotations", {}).get(ANNOT))
+                      if last is not None and last < COOLDOWN_SECONDS:
+                          print(f"watchdog: {name} unready, restarted {int(last)}s ago — in cooldown", flush=True)
+                          continue
+                      body = json.dumps({"spec": {"template": {"metadata": {"annotations": {
+                          ANNOT: datetime.datetime.now(datetime.timezone.utc)
+                                     .isoformat().replace("+00:00", "Z")
+                      }}}}}).encode()
+                      status, _ = api(f"/apis/apps/v1/namespaces/{NS}/deployments/{name}",
+                                      data=body, method="PATCH")
+                      print(f"watchdog: {name} unready past grace — restart HTTP {status}", flush=True)
 
-                  # Already restarted recently? Restarting again will not help.
-                  _, dep = api(f"/apis/apps/v1/namespaces/{NS}/deployments/{DEPLOY}")
-                  last = age(dep.get("spec", {}).get("template", {})
-                                .get("metadata", {}).get("annotations", {}).get(ANNOT))
-                  if last is not None and last < COOLDOWN_SECONDS:
-                      print(f"watchdog: last restart was {int(last)}s ago, inside the "
-                            f"{COOLDOWN_SECONDS}s cooldown — proxy still unhealthy, "
-                            "failing this Job so a human sees it", flush=True)
+                  print(f"watchdog: {ready}/{len(deps.get('items', []))} backends ready", flush=True)
+                  if pool_down:
+                      print("watchdog: no backend can reach the internet — failing this Job "
+                            "so a human sees it", flush=True)
                       sys.exit(1)
-
-                  print("watchdog: 2+ probes failed and pod is past its grace period — "
-                        "restarting vpn-proxy via k8s API", flush=True)
-                  body = json.dumps({"spec": {"template": {"metadata": {"annotations": {
-                      ANNOT: datetime.datetime.now(datetime.timezone.utc)
-                                 .isoformat().replace("+00:00", "Z")
-                  }}}}}).encode()
-                  status, _ = api(f"/apis/apps/v1/namespaces/{NS}/deployments/{DEPLOY}",
-                                  data=body, method="PATCH")
-                  print(f"k8s API: HTTP {status} — rollout-restart triggered", flush=True)
               resources:
                 requests: {cpu: 10m, memory: 32Mi}
                 limits:   {cpu: 100m, memory: 64Mi}
