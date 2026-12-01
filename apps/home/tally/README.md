@@ -26,14 +26,15 @@ Personal finance backend (Copilot Money replacement) for the Tally iOS app.
 
 ```sh
 kubectl -n tally scale deploy/tally --replicas=0
-kubectl -n tally run restore --rm -it --image=postgres:17-alpine --env=PGPASSWORD=... \
-  --overrides='{"spec":{"volumes":[{"name":"nas","persistentVolumeClaim":{"claimName":"tally-nas"}}],"containers":[{"name":"restore","image":"postgres:17-alpine","stdin":true,"tty":true,"volumeMounts":[{"name":"nas","mountPath":"/nas"}]}]}}' -- sh
-# inside: pg_restore --clean --if-exists -h tally-postgres -U postgres -d tally /nas/Tally/db-backups/tally-<stamp>.dump
+kubectl -n tally run restore --rm -it --image=postgres:17-alpine --labels=app=tally-postgres-backup \
+  --overrides='{"spec":{"volumes":[{"name":"nas","persistentVolumeClaim":{"claimName":"tally-nas"}}],"containers":[{"name":"restore","image":"postgres:17-alpine","stdin":true,"tty":true,"volumeMounts":[{"name":"nas","mountPath":"/backups","subPath":"Tally/db-backups"}]}]}}' -- sh
+# inside: PGPASSWORD=... pg_restore --clean --if-exists -h tally-postgres -U postgres -d tally /backups/tally-<stamp>.dump
 kubectl -n tally scale deploy/tally --replicas=1
 ```
 
-The restore pod needs the `app: tally-postgres-backup` label to pass the
-NetworkPolicy (add it under `metadata.labels` in the override).
+The `app: tally-postgres-backup` label lets the pod past the NetworkPolicy.
+Mount the NAS with `subPath` as shown: the Personal share's root denies
+traversal to non-admin users.
 
 ## Secrets (`11-secret.sops.yaml`)
 
