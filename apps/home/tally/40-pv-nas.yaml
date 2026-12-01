@@ -1,0 +1,19 @@
+# Synology Personal share; Tally only writes Tally/db-backups.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-tally-nas
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - nfsvers=4.1
+  nfs:
+    server: 10.100.1.20
+    path: /volume1/Personal
+  claimRef:
+    name: tally-nas
+    namespace: tally

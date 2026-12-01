@@ -1,0 +1,82 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tally-postgres-dump
+  namespace: tally
+spec:
+  # Every 6 hours, pg_dump to the Synology (Personal/Tally/db-backups):
+  # 30 days of dumps, each checked with pg_restore --list before the old ones
+  # are pruned. Independent of Longhorn and Velero, so a cluster-wide storage
+  # loss still leaves a restorable copy on the NAS.
+  schedule: "17 */6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            velero.io/exclude-from-backup: "true"
+            app: tally-postgres-backup
+        spec:
+          restartPolicy: OnFailure
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/hostname
+                        operator: NotIn
+                        values: [rke2-node-11, rke2-node-50]
+                      - key: kubernetes.io/arch
+                        operator: In
+                        values: [amd64]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-dump
+              image: postgres
+              command: [sh, -ec]
+              args:
+                - |
+                  umask 077
+                  dir=/nas/Tally/db-backups
+                  mkdir -p "$dir"
+                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  out="$dir/tally-${stamp}.dump"
+                  pg_dump --format=custom --no-owner --no-privileges \
+                    --host=tally-postgres --port=5432 --username=postgres --dbname=tally \
+                    --file="$out.partial"
+                  # Refuse to keep (or prune for) a dump that can't be read back.
+                  pg_restore --list "$out.partial" > /dev/null
+                  mv "$out.partial" "$out"
+                  n=$(pg_restore --list "$out" | grep -c 'TABLE DATA' || true)
+                  echo "wrote $out ($(wc -c < "$out") bytes, $n tables)"
+                  find "$dir" -type f -name 'tally-*.dump' -mtime +30 -delete
+                  find "$dir" -type f -name '*.partial' -mmin +120 -delete
+                  ls -1t "$dir" | head -n 3
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: tally-env, key: POSTGRES_PASSWORD}
+              volumeMounts:
+                - name: nas
+                  mountPath: /nas
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 512Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: nas
+              persistentVolumeClaim:
+                claimName: tally-nas
