@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: action1-mcp
+  namespace: action1-mcp
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: action1-mcp
+  template:
+    metadata:
+      labels:
+        app: action1-mcp
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: action1-mcp
+          image: registry.internal.white.fm/action1-mcp
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            # na | eu | au -- the data centre the Action1 account lives in.
+            - name: ACTION1_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: action1-mcp-env
+                  key: ACTION1_REGION
+            # Default org so tools can omit org_id (optional, may be empty).
+            - name: ACTION1_ORG_ID
+              valueFrom:
+                secretKeyRef:
+                  name: action1-mcp-env
+                  key: ACTION1_ORG_ID
+            - name: ACTION1_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: action1-mcp-env
+                  key: ACTION1_CLIENT_ID
+            - name: ACTION1_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: action1-mcp-env
+                  key: ACTION1_CLIENT_SECRET
+            - name: MCP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: action1-mcp-env
+                  key: MCP_TOKEN
+            # "true" turns every write tool into preview-only.
+            - name: ACTION1_READ_ONLY
+              value: "false"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL

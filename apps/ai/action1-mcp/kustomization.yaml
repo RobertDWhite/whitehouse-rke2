@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 20-deployment.yaml
+  - 30-service.yaml
+  - 53-httproute-internal.yaml
+  - 60-networkpolicy.yaml
+
+generators:
+  - ksops.yaml
+
+images:
+  # Source: github.com/RobertDWhite/action1-mcp, built with buildx and pushed
+  # to the internal registry.
+  - name: registry.internal.white.fm/action1-mcp
+    newTag: "0.1.1"
+    digest: sha256:c3a2ef708ff8780003ca66f6e85c5b1c7959abcb1b3a7a1dde1df7ed21446d86
