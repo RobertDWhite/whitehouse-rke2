@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 12-postgres-statefulset.yaml
+  - 15-postgres-backup-cronjob.yaml
+  - 20-deployment.yaml
+  - 30-service.yaml
+  - 40-pv-nas.yaml
+  - 41-pvc-nas.yaml
+  - 53-httproute-internal.yaml
+  - 60-networkpolicy.yaml
+  - 61-pdb.yaml
+
+generators:
+  - ksops.yaml
+
+images:
+  # Source: github.com/RobertDWhite/tally (backend/), built with the in-cluster
+  # buildx builder and pushed to the internal registry.
+  - name: registry.internal.white.fm/tally
+    newTag: "0.1.0"
+    digest: sha256:bd0e2e80a25a2425f2bd2f8d4b69fd8c6cb3d4dc1b7963a2d815236536c11326
+  - name: postgres
+    newTag: "17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"

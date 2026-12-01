@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: tally-postgres
+  namespace: tally
+spec:
+  clusterIP: None
+  selector:
+    app: tally-postgres
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: tally-postgres
+  namespace: tally
+  labels:
+    app: tally-postgres
+spec:
+  serviceName: tally-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tally-postgres
+  template:
+    metadata:
+      labels:
+        app: tally-postgres
+      annotations:
+        # Velero takes a CSI snapshot of pgdata (daily-critical). Flush dirty
+        # buffers first so the crash-consistent copy replays almost no WAL.
+        pre.hook.backup.velero.io/container: postgres
+        pre.hook.backup.velero.io/command: '["/bin/sh","-c","psql -U postgres -d tally -c CHECKPOINT"]'
+        pre.hook.backup.velero.io/on-error: Continue
+        pre.hook.backup.velero.io/timeout: 60s
+    spec:
+      # node-11: pod limit + DRAM-less SSD; node-13: saturated disk;
+      # node-15: Longhorn stale-mount wedge; node-50: transient GPU node.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-11, rke2-node-13, rke2-node-15, rke2-node-50]
+                  - key: kubernetes.io/arch
+                    operator: In
+                    values: [amd64]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: postgres
+          args: ["-c", "wal_level=replica", "-c", "max_wal_size=512MB", "-c", "checkpoint_timeout=10min"]
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_DB
+              value: tally
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: tally-env, key: POSTGRES_PASSWORD}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, postgres, -d, tally]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: [pg_isready, -U, postgres, -d, tally]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: run
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+        annotations:
+          argocd.argoproj.io/sync-options: Delete=false
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: longhorn
+        resources:
+          requests:
+            storage: 5Gi
