@@ -22,6 +22,7 @@ if (action === 'ignore') {
 if (action !== 'block' && action !== 'unblock') return reply(400, 'Rejected: unknown action');
 if (!unifiConfigured()) {
   await notify('SECURITY', {
+    outcome: true,
     title: `Block not applied: ${ip}`, priority: 3, tags: ['warning'],
     message: 'Blocking is not configured yet: set UNIFI_USERNAME, UNIFI_PASSWORD and UNIFI_BLOCK_GROUP_ID for n8n.',
   });
@@ -40,7 +41,7 @@ try {
   if (changed) await unifi.putGroup({ ...group, group_members: [...members] });
 } catch (error) {
   await lokiLog('n8n_security_actions', `action=${action} ip=${ip} result=error error="${errText(error)}"`);
-  await notify('SECURITY', { title: `${action} failed: ${ip}`, priority: 4, tags: ['warning'], message: errText(error) });
+  await notify('SECURITY', { outcome: true, title: `${action} failed: ${ip}`, priority: 4, tags: ['warning'], message: errText(error) });
   return reply(502, `UniFi update failed: ${errText(error)}`);
 } finally {
   await unifi.logout();
@@ -61,5 +62,5 @@ if (action === 'block') {
 }
 delete state.blocks[ip];
 await lokiLog('n8n_security_actions', `action=unblock ip=${ip} result=${changed ? 'removed' : 'not_present'} via=link`);
-await notify('SECURITY', { title: `Unblocked ${ip}`, priority: 2, tags: ['white_check_mark'], message: 'Removed from the UniFi block group.' });
+await notify('SECURITY', { outcome: true, title: `Unblocked ${ip}`, priority: 2, tags: ['white_check_mark'], message: 'Removed from the UniFi block group.' });
 return reply(200, `Unblocked ${ip}`);
