@@ -1,6 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: n8n
+# No top-level namespace: 70-rbac.yaml has RoleBindings in other namespaces.
+# Every n8n manifest sets namespace: n8n itself.
 
 resources:
   - 00-namespace.yaml
@@ -9,6 +10,7 @@ resources:
   - 30-deployment.yaml
   - 40-httproute-internal.yaml
   - 60-networkpolicy.yaml
+  - 70-rbac.yaml
 
 generators:
   - ksops.yaml
@@ -17,10 +19,16 @@ generators:
 # (and re-imports) whenever a file changes. Add new workflow files here.
 configMapGenerator:
   - name: n8n-workflows
+    namespace: n8n
     files:
       - workflows/secIpsTriage0001.json
       - workflows/mediaFilebotEvt1.json
+      - workflows/opsRecovery00001.json
+      - workflows/homeFaces0000001.json
+      - workflows/homeHealth000001.json
+      - workflows/mediaArrEvents01.json
   - name: n8n-scripts
+    namespace: n8n
     files:
       - scripts/import-workflows.sh
 
