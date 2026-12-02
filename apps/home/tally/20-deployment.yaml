@@ -15,6 +15,7 @@ spec:
       labels:
         app: tally
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -49,7 +50,20 @@ spec:
             - name: TALLY_API_TOKEN
               valueFrom:
                 secretKeyRef: {name: tally-env, key: TALLY_API_TOKEN}
-            # Seals the SimpleFIN access URL at rest. Losing it means re-running
+            # Plaid (Transactions product only). Optional: without these the
+            # server runs SimpleFIN-only. Production keys + redirect URI.
+            - name: PLAID_ENV
+              valueFrom:
+                secretKeyRef: {name: tally-env, key: PLAID_ENV, optional: true}
+            - name: PLAID_CLIENT_ID
+              valueFrom:
+                secretKeyRef: {name: tally-env, key: PLAID_CLIENT_ID, optional: true}
+            - name: PLAID_SECRET
+              valueFrom:
+                secretKeyRef: {name: tally-env, key: PLAID_SECRET, optional: true}
+            - name: PLAID_REDIRECT_URI
+              value: https://tally.white.fm/plaid/oauth
+            # Seals the SimpleFIN access URL and Plaid access tokens at rest. Losing it means re-running
             # SimpleFIN setup, nothing else. Source of truth: 1Password.
             - name: TALLY_SECRET_KEY
               valueFrom:

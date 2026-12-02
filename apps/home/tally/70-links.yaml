@@ -1,0 +1,136 @@
+# tally.white.fm - the only public piece of Tally. Static files, nothing else:
+#  - /.well-known/apple-app-site-association: lets iOS hand Plaid's OAuth
+#    return (https://tally.white.fm/plaid/oauth) back to the Tally app
+#  - /plaid/oauth: fallback page if the app isn't installed
+# It has no route to the API, no egress, and a read-only filesystem.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tally-links
+  namespace: tally
+data:
+  apple-app-site-association: |
+    {"applinks":{"details":[{"appIDs":["AD2VN8P4JY.fm.white.tally"],"components":[{"/":"/plaid/*"}]}]},"webcredentials":{"apps":[]}}
+  oauth.html: |
+    <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Tally</title><style>body{font:17px -apple-system,sans-serif;margin:3rem 1.5rem;color:#222}</style></head>
+    <body><h1>Return to Tally</h1><p>Your bank connection continues in the Tally app. If it didn't open, open Tally and try again.</p></body></html>
+  default.conf: |
+    server {
+      listen 8080;
+      server_name _;
+      server_tokens off;
+      add_header X-Content-Type-Options nosniff always;
+      add_header Referrer-Policy no-referrer always;
+      add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'" always;
+      location = /.well-known/apple-app-site-association {
+        default_type application/json;
+        alias /srv/apple-app-site-association;
+      }
+      location ^~ /plaid/ {
+        default_type text/html;
+        root /srv;
+        try_files /oauth.html =404;
+      }
+      location / { return 404; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tally-links
+  namespace: tally
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tally-links
+  template:
+    metadata:
+      labels:
+        app: tally-links
+      annotations:
+        tally/links-config: v1
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /.well-known/apple-app-site-association
+              port: http
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: files
+              mountPath: /srv
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: files
+          configMap:
+            name: tally-links
+            items:
+              - {key: apple-app-site-association, path: apple-app-site-association}
+              - {key: oauth.html, path: oauth.html}
+        - name: conf
+          configMap:
+            name: tally-links
+            items:
+              - {key: default.conf, path: default.conf}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tally-links
+  namespace: tally
+spec:
+  selector:
+    app: tally-links
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Public. external-dns creates the Cloudflare record; cloudflared's ingress
+# list has the matching entry. Only these two paths are routed.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: tally-links-public
+  namespace: tally
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-white-fm
+  hostnames:
+    - tally.white.fm
+  rules:
+    - matches:
+        - path: {type: Exact, value: /.well-known/apple-app-site-association}
+        - path: {type: PathPrefix, value: /plaid/}
+      backendRefs:
+        - name: tally-links
+          port: 8080

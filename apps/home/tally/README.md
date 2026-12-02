@@ -7,11 +7,29 @@ Personal finance backend (Copilot Money replacement) for the Tally iOS app.
   `registry.internal.white.fm/tally`; pin tag + digest in `kustomization.yaml`.
 - **API:** `https://tally.internal.white.fm/api/v1/...` (internal only), bearer
   `TALLY_API_TOKEN`. `/healthz` is open.
-- **Bank sync:** SimpleFIN Bridge, polled every `SYNC_INTERVAL` (4h). Set up
-  from the app (Settings → Bank connection) with a SimpleFIN setup token; the
-  claimed access URL is stored AES-GCM sealed with `TALLY_SECRET_KEY`.
+- **Bank sync:** Plaid (primary, Transactions product only, OAuth to the bank
+  where offered) and SimpleFIN (fallback), polled every `SYNC_INTERVAL` (4h).
+  Connect banks from the app (Settings → Bank connections). Plaid access tokens
+  and the SimpleFIN access URL are AES-GCM sealed with `TALLY_SECRET_KEY`.
+- **Public surface:** only `https://tally.white.fm` (`70-links.yaml`): a static
+  nginx serving the Apple app-site-association file and the Plaid OAuth return
+  page, so iOS can hand OAuth back to the app. It has no route to the API.
+  Cloudflare record via external-dns; ingress entry in
+  `platform/networking/cloudflared/cloudflared-config.sops.yaml`.
 - **History:** Copilot CSV import (Settings → Import from Copilot), deduped
-  against SimpleFIN rows; re-importing the same file is a no-op.
+  against synced rows; re-importing the same file is a no-op. New bank
+  transactions are categorized from your own history first (merchant memory),
+  then rules, then Plaid's categories.
+
+## Security
+
+- Network: the API pod may only reach DNS, Postgres and public 443; Postgres
+  and the link host have no egress; the backup job reaches only Postgres.
+  Ingress to the API only from the envoy gateway (internal listener).
+- No service account tokens are mounted; all containers run non-root with
+  read-only root filesystems where the image allows.
+- iOS app: Face ID lock, privacy blur in the app switcher, API token only in
+  the Keychain (this-device-only).
 
 ## Data protection
 
@@ -19,22 +37,26 @@ Personal finance backend (Copilot Money replacement) for the Tally iOS app.
 | --- | --- | --- | --- |
 | Longhorn replicas | live `pgdata` volume | cluster nodes | — |
 | Longhorn `default` recurring group | hourly snapshot + nightly volume backup | Synology `longhorn-backups` NFS | per group |
-| `tally-postgres-dump` CronJob | `pg_dump -Fc` every 6h, verified with `pg_restore --list` | Synology `Personal/Tally/db-backups` | 30 days |
+| `tally-postgres-dump` CronJob | `pg_dump -Fc` every 6h, verified with `pg_restore --list`, **age-encrypted** | Synology `Personal/Tally/db-backups` (`*.dump.age`) | 30 days |
 | Velero `daily-critical` | namespace manifests + CSI snapshot of `pgdata` (pre-hook `CHECKPOINT`) | Garage S3 | 7 days |
 
 ### Restore from a NAS dump
 
+Dumps are age-encrypted. The identity is in the `tally-backup-identity` secret
+(and 1Password). Decrypt on a workstation with `age -d -i identity.txt
+tally-<stamp>.dump.age > tally.dump`, or in-cluster:
+
 ```sh
+kubectl -n tally get secret tally-backup-identity -o jsonpath='{.data.identity\.txt}' | base64 -d > /tmp/id.txt
+# copy the .age file off the NAS (Personal/Tally/db-backups), then:
+age -d -i /tmp/id.txt tally-<stamp>.dump.age > tally.dump && rm /tmp/id.txt
 kubectl -n tally scale deploy/tally --replicas=0
-kubectl -n tally run restore --rm -it --image=postgres:17-alpine --labels=app=tally-postgres-backup \
-  --overrides='{"spec":{"volumes":[{"name":"nas","persistentVolumeClaim":{"claimName":"tally-nas"}}],"containers":[{"name":"restore","image":"postgres:17-alpine","stdin":true,"tty":true,"volumeMounts":[{"name":"nas","mountPath":"/backups","subPath":"Tally/db-backups"}]}]}}' -- sh
-# inside: PGPASSWORD=... pg_restore --clean --if-exists -h tally-postgres -U postgres -d tally /backups/tally-<stamp>.dump
+kubectl -n tally run restore --rm -i --image=postgres:17-alpine --labels=app=tally-postgres-backup \
+  --env=PGPASSWORD=<POSTGRES_PASSWORD> -- pg_restore --clean --if-exists -h tally-postgres -U postgres -d tally < tally.dump
 kubectl -n tally scale deploy/tally --replicas=1
 ```
 
 The `app: tally-postgres-backup` label lets the pod past the NetworkPolicy.
-Mount the NAS with `subPath` as shown: the Personal share's root denies
-traversal to non-admin users.
 
 ## Secrets (`11-secret.sops.yaml`)
 
@@ -42,7 +64,9 @@ traversal to non-admin users.
 | --- | --- |
 | `POSTGRES_PASSWORD` | database password |
 | `TALLY_API_TOKEN` | bearer token the iOS app sends |
-| `TALLY_SECRET_KEY` | seals the SimpleFIN access URL; losing it only means redoing SimpleFIN setup |
+| `TALLY_SECRET_KEY` | seals the SimpleFIN access URL and Plaid access tokens; losing it means reconnecting banks, nothing else |
+| `PLAID_ENV` / `PLAID_CLIENT_ID` / `PLAID_SECRET` | Plaid keys (optional; without them the server is SimpleFIN-only) |
+| `tally-backup-identity` (separate secret) | age identity that decrypts NAS dumps; not mounted anywhere |
 
 SOPS is the only copy (the agents 1Password service account is read-only). Copy them
 into 1Password by hand if you want a second source of truth.
