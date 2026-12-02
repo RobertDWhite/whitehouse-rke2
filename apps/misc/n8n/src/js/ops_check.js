@@ -127,14 +127,15 @@ for (const [key, p] of Object.entries(found)) {
   if (prev && now - prev.notifiedAt < renotify) continue;
   if (sent >= 5) break;
   await notify('SERVER', { title: p.title, message: p.message, actions: p.actions });
-  state.problems[key] = { title: p.title, since: prev ? prev.since : now, notifiedAt: now };
+  state.problems[key] = { title: p.title, since: prev ? prev.since : now, notifiedAt: now, actionable: (p.actions || []).length > 0 };
   await lokiLog('n8n_ops', `problem=${key} notified=true`);
   sent += 1;
 }
 for (const [key, prev] of Object.entries(state.problems)) {
   if (found[key]) continue;
   delete state.problems[key];
-  await notify('SERVER', { title: `Recovered: ${prev.title}`, message: `Cleared after ${ago(now - prev.since)}.` });
+  // The recovery follows its alert: Actions room if the alert had links.
+  await notify('SERVER', { outcome: prev.actionable !== false, title: `Recovered: ${prev.title}`, message: `Cleared after ${ago(now - prev.since)}.` });
   await lokiLog('n8n_ops', `problem=${key} recovered=true`);
 }
 if (errors.length) console.log(errors.join('\n'));

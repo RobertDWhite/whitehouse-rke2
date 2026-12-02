@@ -8,7 +8,7 @@ const problem = verifySigned(q);
 if (problem) return reply(403, `Rejected: ${problem}`);
 const done = async (message) => {
   await lokiLog('n8n_ops', `action=${q.a} ns=${q.ns || ''} name=${q.name || ''} via=link`);
-  await notify('SERVER', { title: `Done: ${message}` });
+  await notify('SERVER', { outcome: true, title: `Done: ${message}` });
   return reply(200, message);
 };
 try {

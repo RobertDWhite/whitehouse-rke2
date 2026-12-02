@@ -153,6 +153,17 @@ one message. Sunday 18:00: Tautulli plays, top movies, shows and users for the
 week. qBittorrent stall checks are not built: the NAS qBittorrent API refuses
 connections from the cluster.
 
+## Rooms: decisions vs. information
+
+`notify()` (src/js/lib_common.js) sends anything with a signed action link
+(`action: 'http'`: Block, Review, Restart, Retry, Write clean audio, Undo), and
+the result of acting on one (`outcome: true`: Done, Unblocked, failed,
+Recovered after an actionable alert), to the **Actions** room
+(`MATRIX_WEBHOOK_ACTIONS`, hookshot `n8n-actions`). The title is prefixed with
+its topic room (🛡️ Security, 🎬 Media, 🏠 Protect, 🖥️ Server). Everything else
+(digests, deliveries, new arrivals, health reports) stays in the topic room.
+Without `MATRIX_WEBHOOK_ACTIONS`, everything goes to the topic rooms.
+
 ## Operations
 
 - Image: `docker.io/n8nio/n8n` (stable channel). Renovate bumps it.
