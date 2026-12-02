@@ -463,9 +463,11 @@ async function humanizeChunk(text, mode, strength, round, progress) {
   let cur = cands[bi];
   let det = await scoreChunkText(cur);
   for (let r = 0; r < plan.rounds && det.p >= PASS; r++) {
-    const order = det.drops.length
-      ? det.drops.map((d, i) => [d.drop, i]).filter(x => x[0] > 0).sort((x, y) => y[0] - x[0]).map(x => x[1])
-      : sentenceSpans(cur).map((_, i) => i);
+    // Sentences carrying the most AI signal first, then the rest (when the
+    // signal is spread evenly no single removal lowers P(AI)).
+    const all = sentenceSpans(cur).map((_, i) => i);
+    const hot = det.drops.map((d, i) => [d.drop, i]).filter(x => x[0] > 0).sort((x, y) => y[0] - x[0]).map(x => x[1]);
+    const order = [...hot, ...all.filter(i => !hot.includes(i))];
     for (const si of order.slice(0, MAX_SENT_EDITS)) {
       if (det.p < PASS) break;
       progress(`polishing · ${Math.round(det.p * 100)}%`);
