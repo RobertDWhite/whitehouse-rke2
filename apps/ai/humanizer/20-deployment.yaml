@@ -1,0 +1,60 @@
+# Static page + nginx. nginx serves src/index.html and proxies /api/chat to
+# qwen-flash (GB10); the page does the diff, thesaurus and scoring itself.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: humanizer
+  namespace: humanizer
+  labels:
+    app: humanizer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: humanizer
+  template:
+    metadata:
+      labels:
+        app: humanizer
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: nginx
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: site
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+            - name: site
+              mountPath: /srv/www/index.html
+              subPath: index.html
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: site
+          configMap:
+            name: humanizer-site
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Humanizer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23e8622c'/%3E%3Cpath d='M9 22c2-8 4-12 7-12s3 6 7 0' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --ink: #1f2a37; --muted: #6b7280; --line: #e5e3de;
+  --accent: #e8622c; --accent-ink: #ffffff; --accent-soft: #fde7dc;
+  --new: #d23b3b; --moved: #8b4fd6; --tell-bg: #fff1c2; --tell-line: #d9a400;
+  --pop: #ffffff; --shadow: 0 10px 30px rgba(20,20,40,.14);
+  --good: #2f9e5b; --warn: #d9a400; --bad: #d23b3b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171b; --panel: #1d2026; --ink: #e6e7ea; --muted: #9aa0aa; --line: #2e323a;
+    --accent: #f07440; --accent-soft: #3a2419; --new: #ff7b7b; --moved: #b98cff;
+    --tell-bg: #3d3313; --tell-line: #e0b930; --pop: #252932; --shadow: 0 10px 30px rgba(0,0,0,.5);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+header .sub { color: var(--muted); font-size: 13px; }
+main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 20px; max-width: 1500px; margin: 0 auto; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 12px 16px; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; min-height: 520px; overflow: hidden; }
+.panel-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.panel-head .title { font-weight: 600; font-size: 14px; margin-right: auto; }
+textarea { flex: 1; border: 0; resize: none; padding: 18px 20px; font: inherit; font-size: 17px; line-height: 1.75; background: transparent; color: inherit; outline: none; min-height: 360px; }
+#output { flex: 1; padding: 18px 20px; font-size: 17px; line-height: 1.95; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 360px; }
+#output .placeholder { color: var(--muted); }
+.panel-foot { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.count { color: var(--muted); font-size: 13px; }
+.spacer { flex: 1; }
+select, button { font: inherit; font-size: 14px; }
+select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+button { cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 6px 12px; }
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; padding: 9px 22px; border-radius: 999px; font-size: 15px; }
+button.primary:hover:not(:disabled) { filter: brightness(1.06); border-color: var(--accent); }
+button.icon { padding: 6px 9px; }
+label.toggle { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); cursor: pointer; user-select: none; }
+.score { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: help; }
+.meter { width: 70px; height: 7px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.meter > i { display: block; height: 100%; border-radius: 99px; transition: width .3s; }
+.tells { padding: 0 14px 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.tells span { font-size: 12px; background: var(--tell-bg); border-radius: 99px; padding: 2px 9px; }
+/* output tokens */
+.w { border-radius: 3px; cursor: pointer; }
+.w:hover { background: var(--accent-soft); }
+.show-changes .w.new { color: var(--new); }
+.show-changes .w.moved { color: var(--moved); }
+.show-tells .w.tell { background: var(--tell-bg); box-shadow: inset 0 -2px 0 var(--tell-line); }
+.w.active { background: var(--accent-soft); outline: 2px solid var(--accent); }
+.w.flash { animation: flash 1s; }
+@keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
+.legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
+.legend b { font-weight: 600; }
+.legend .n { color: var(--new); } .legend .m { color: var(--moved); }
+/* popover */
+#pop { position: absolute; z-index: 20; background: var(--pop); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); width: 300px; max-width: calc(100vw - 32px); padding: 10px; display: none; }
+#pop .ph { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+#pop .ph b { font-size: 15px; }
+#pop .ph small { color: var(--muted); }
+#pop .syn { display: flex; flex-wrap: wrap; gap: 6px; }
+#pop .syn button { border-radius: 99px; padding: 3px 11px; font-size: 14px; }
+#pop .syn button.orig { border-style: dashed; }
+#pop .sec { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+#pop .alt { display: block; width: 100%; text-align: left; margin-top: 6px; font-size: 14px; line-height: 1.45; padding: 7px 10px; }
+#pop .muted { color: var(--muted); font-size: 13px; }
+.spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: sp .7s linear infinite; vertical-align: -2px; }
+@keyframes sp { to { transform: rotate(360deg); } }
+#status { font-size: 13px; color: var(--muted); }
+#status.err { color: var(--bad); }
+.hint { color: var(--muted); font-size: 12px; padding: 0 20px 20px; max-width: 1500px; margin: 0 auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Humanizer</h1>
+  <span class="sub">Rewrites text so it reads like a person wrote it. Runs on qwen-flash in the cluster; nothing leaves the house.</span>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="panel-head">
+      <span class="title">Your text</span>
+      <select id="mode" title="Writing style">
+        <option value="standard">Standard</option>
+        <option value="academic">Academic</option>
+        <option value="casual">Casual</option>
+        <option value="simple">Simple</option>
+        <option value="keep-voice">Keep my voice</option>
+      </select>
+      <select id="strength" title="How much to change">
+        <option value="light">Light</option>
+        <option value="medium" selected>Medium</option>
+        <option value="strong">Strong</option>
+      </select>
+    </div>
+    <textarea id="input" placeholder="Paste text here…" spellcheck="true"></textarea>
+    <div class="tells" id="inTells"></div>
+    <div class="panel-foot">
+      <span class="count" id="inCount">0 words</span>
+      <span class="score" id="inScore"></span>
+      <span class="spacer"></span>
+      <button id="clear" class="icon" title="Clear">Clear</button>
+      <button id="go" class="primary">Humanize</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <span class="title">Humanized</span>
+      <div class="legend"><span><b class="n">red</b> new wording</span><span><b class="m">purple</b> moved</span></div>
+      <label class="toggle"><input type="checkbox" id="showChanges" checked> Changes</label>
+      <label class="toggle"><input type="checkbox" id="showTells" checked> AI tells</label>
+    </div>
+    <div id="output" class="show-changes show-tells"><span class="placeholder">Humanized text appears here. Click any word for alternatives, or to rephrase its sentence.</span></div>
+    <div class="tells" id="outTells"></div>
+    <div class="panel-foot">
+      <span class="count" id="outCount"></span>
+      <span class="score" id="outScore"></span>
+      <span id="status"></span>
+      <span class="spacer"></span>
+      <button id="undo" class="icon" title="Undo last word swap (Ctrl/Cmd+Z)" disabled>Undo</button>
+      <button id="copy" class="icon" title="Copy" disabled>Copy</button>
+      <button id="again" class="primary" disabled>Re-humanize</button>
+    </div>
+  </section>
+</main>
+<p class="hint">The AI-tell score is a local heuristic (stock “AI” vocabulary, em dashes, uniform sentence rhythm, formulaic transitions). It is not a commercial detector, but those are the same signals detectors lean on. Lower is better.</p>
+
+<div id="pop"></div>
+
+<script>
+"use strict";
+const MODEL = "qwen3.6-35b-a3b";
+const CHUNK_WORDS = 280;
+const CONCURRENCY = 3;
+
+const SYSTEM = `You rewrite text so it reads like a careful human wrote it, not a language model. You are an editor, not an author: keep the writer's meaning, claims, argument order, register and voice.
+
+Hard rules:
+- Keep every fact, name, number, quotation, citation, scripture reference and technical term exactly as given. Never add new claims or examples.
+- Keep the length within about 10% of the original. Keep paragraph breaks exactly.
+- Output only the rewritten text. No preamble, no notes, no quotes around it.
+
+Make it read as human:
+- Vary sentence length and shape. Mix short, plain sentences with longer ones. Do not start consecutive sentences the same way.
+- Prefer plain, specific words over inflated ones. Never use: delve, tapestry, testament, pivotal, crucial, realm, landscape, navigate, foster, underscore, showcase, intricate, multifaceted, nuanced, robust, seamless, leverage, utilize, furthermore, moreover, additionally, notably, ultimately, "it is important to note", "in today's world", "plays a vital role", "serves as", "not only... but also", "in conclusion".
+- No em dashes. Use commas, colons, parentheses or separate sentences instead.
+- Avoid stacked lists of three adjectives or nouns unless the original has them. Avoid tidy summarizing closers and rhetorical questions the original lacks.
+- Use active voice where it reads naturally. Contractions only if the mode is casual or the original uses them.
+- Some sentences may stay unchanged if they already read naturally. Do not swap words just to swap them.
+
+Modes: "standard" = clear general prose. "academic" = formal, precise, discipline-appropriate, no contractions. "casual" = relaxed and conversational. "simple" = short sentences, common words. "keep-voice" = minimal edits, only fix what sounds machine-written.
+Strength: "light" = touch only the most machine-sounding phrases; "medium" = rework phrasing and rhythm sentence by sentence; "strong" = freely restructure sentences and paragraph flow while keeping meaning.`;
+
+// ---------- AI-tell heuristics ----------
+const TELL_WORDS = ["delve","delves","delving","tapestry","testament","pivotal","crucial","realm","realms","landscape","landscapes","navigate","navigating","navigates","foster","fosters","fostering","underscore","underscores","underscoring","showcase","showcases","showcasing","intricate","intricacies","multifaceted","nuanced","robust","seamless","seamlessly","leverage","leveraging","utilize","utilizes","utilizing","utilization","furthermore","moreover","additionally","notably","ultimately","paramount","meticulous","meticulously","comprehensive","holistic","synergy","transformative","vibrant","bustling","embark","embarking","unwavering","invaluable","endeavor","endeavors","elevate","elevates","harness","harnessing","unlock","unlocking","unleash","myriad","plethora","commendable","noteworthy","profound","enduring","interplay","encompasses","encompassing","resonate","resonates","boasts","garner","garnered","underpinning","overarching","streamline","empower","empowering","nestled","captivating","evolving","ever-evolving","cornerstone","beacon","adept","poised","bolster","bolstering","intrinsically","inherently","crucially","significantly","seamlessness","illuminate","illuminates","journey"];
+const TELL_SET = new Set(TELL_WORDS);
+const TELL_PHRASES = [
+  /\bit(?:'|’)?s (?:important|worth|crucial) to (?:note|remember|consider)\b/gi,
+  /\bin today(?:'|’)s (?:world|society|fast-paced)\b/gi,
+  /\bplays? a (?:vital|crucial|key|pivotal|significant) role\b/gi,
+  /\bnot only\b[^.?!]{1,80}\bbut also\b/gi,
+  /\bin conclusion\b/gi, /\bin summary\b/gi, /\bserves as a\b/gi,
+  /\ba testament to\b/gi, /\bthe (?:world|realm) of\b/gi,
+  /\bit(?:'|’)?s not (?:just|merely|only) [^.?!,]{1,40}[,;] it(?:'|’)?s\b/gi,
+  /\bwhether you(?:'|’)re\b/gi, /\bwhen it comes to\b/gi, /\bat the end of the day\b/gi,
+];
+const OPENERS = /^(moreover|furthermore|additionally|in addition|overall|ultimately|in conclusion|however|consequently|thus|therefore|indeed|notably|importantly)\b/i;
+
+function sentences(text) {
+  return text.replace(/\s+/g, " ").split(/(?<=[.!?])\s+(?=["“'‘(]?[A-Z0-9])/).map(s => s.trim()).filter(s => s.split(" ").length > 1);
+}
+function wordsOf(text) { return (text.match(/[A-Za-zÀ-ɏ0-9]+(?:['’-][A-Za-zÀ-ɏ0-9]+)*/g) || []); }
+
+function analyze(text) {
+  const words = wordsOf(text);
+  const n = words.length;
+  if (n < 12) return null;
+  const found = new Map();
+  for (const w of words) { const l = w.toLowerCase(); if (TELL_SET.has(l)) found.set(l, (found.get(l) || 0) + 1); }
+  let phraseHits = 0;
+  for (const re of TELL_PHRASES) { const m = text.match(re); if (m) { phraseHits += m.length; for (const x of m) found.set(x.toLowerCase(), (found.get(x.toLowerCase()) || 0) + 1); } }
+  const dashes = (text.match(/—|\s–\s|\s--\s/g) || []).length;
+  if (dashes) found.set("em dash —", dashes);
+  const sents = sentences(text);
+  const lens = sents.map(s => s.split(" ").length);
+  let cv = 0.5;
+  if (lens.length >= 3) {
+    const mean = lens.reduce((a, b) => a + b, 0) / lens.length;
+    const sd = Math.sqrt(lens.reduce((a, b) => a + (b - mean) ** 2, 0) / lens.length);
+    cv = sd / mean;
+  }
+  const openers = sents.filter(s => OPENERS.test(s.replace(/^["“'‘(]/, ""))).length;
+  if (openers) found.set("transition openers", openers);
+  const tellCount = [...found.entries()].filter(([k]) => TELL_SET.has(k)).reduce((a, [, v]) => a + v, 0);
+  const per100 = x => (x * 100) / n;
+  // 0..100, each component capped
+  const sWords = Math.min(40, per100(tellCount) * 14);
+  const sPhr = Math.min(20, per100(phraseHits) * 20);
+  const sDash = Math.min(15, per100(dashes) * 12);
+  const sOpen = lens.length ? Math.min(10, (openers / lens.length) * 40) : 0;
+  const sRhythm = lens.length >= 3 ? Math.max(0, Math.min(15, (0.55 - cv) * 50)) : 0;
+  const score = Math.round(sWords + sPhr + sDash + sOpen + sRhythm);
+  return { score, found, cv, n, sentences: lens.length };
+}
+
+function renderScore(el, tellsEl, a) {
+  if (!a) { el.innerHTML = ""; tellsEl.innerHTML = ""; return; }
+  const color = a.score < 20 ? "var(--good)" : a.score < 45 ? "var(--warn)" : "var(--bad)";
+  const label = a.score < 20 ? "reads human" : a.score < 45 ? "some AI tells" : "reads like AI";
+  el.title = `Heuristic score ${a.score}/100\nSentence-length variation: ${a.cv.toFixed(2)} (higher is more human)\n${a.sentences} sentences, ${a.n} words`;
+  el.innerHTML = `<span class="meter"><i style="width:${Math.max(4, a.score)}%;background:${color}"></i></span>AI tells ${a.score} · ${label}`;
+  tellsEl.innerHTML = "";
+  for (const [k, v] of [...a.found.entries()].sort((x, y) => y[1] - x[1]).slice(0, 14)) {
+    const s = document.createElement("span"); s.textContent = v > 1 ? `${k} ×${v}` : k; tellsEl.appendChild(s);
+  }
+  if (a.sentences >= 3 && a.cv < 0.3) { const s = document.createElement("span"); s.textContent = "uniform sentence lengths"; tellsEl.appendChild(s); }
+}
+
+// ---------- tokenizing & diff ----------
+const TOKEN_RE = /\s+|[A-Za-zÀ-ɏ0-9]+(?:['’][A-Za-zÀ-ɏ]+)*|[^\sA-Za-zÀ-ɏ0-9]/g;
+const isWord = t => /[A-Za-zÀ-ɏ0-9]/.test(t);
+const isSpace = t => /^\s+$/.test(t);
+function tokenize(text) { return text.match(TOKEN_RE) || []; }
+
+// Word-level LCS: mark output words absent from the original as "new", and
+// words present in the original but not in sequence as "moved".
+function diffTokens(origText, newText) {
+  const a = tokenize(origText).filter(isWord).map(t => t.toLowerCase());
+  const toks = tokenize(newText).map(t => ({ t, k: isSpace(t) ? "s" : isWord(t) ? "w" : "p", c: "" }));
+  const bIdx = []; toks.forEach((x, i) => { if (x.k === "w") bIdx.push(i); });
+  const b = bIdx.map(i => toks[i].t.toLowerCase());
+  const n = a.length, m = b.length;
+  const W = m + 1;
+  const dp = new Uint16Array((n + 1) * (m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    dp[i * W + j] = a[i] === b[j] ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
+  const inLcs = new Uint8Array(m);
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { inLcs[j] = 1; i++; j++; }
+    else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++; else j++;
+  }
+  const origSet = new Set(a);
+  bIdx.forEach((ti, jj) => { if (!inLcs[jj]) toks[ti].c = origSet.has(b[jj]) ? "moved" : "new"; });
+  return toks;
+}
+
+// ---------- state ----------
+const $ = id => document.getElementById(id);
+const input = $("input"), output = $("output"), pop = $("pop");
+let chunks = [];        // [{orig: string, toks: [{t,k,c}]}]
+let undoStack = [];
+let busy = false;
+const synCache = new Map();
+
+function store(k, v) { try { localStorage.setItem("humanizer." + k, v); } catch (e) {} }
+function load(k) { try { return localStorage.getItem("humanizer." + k); } catch (e) { return null; } }
+
+function outputText() { return chunks.map(c => c.toks.map(x => x.t).join("")).join("\n\n"); }
+function setStatus(msg, err) { $("status").textContent = msg || ""; $("status").className = err ? "err" : ""; }
+
+function renderOutput() {
+  closePop();
+  output.innerHTML = "";
+  if (!chunks.length) { output.innerHTML = '<span class="placeholder">Humanized text appears here. Click any word for alternatives, or to rephrase its sentence.</span>'; updateOutMeta(); return; }
+  const frag = document.createDocumentFragment();
+  chunks.forEach((ch, ci) => {
+    if (ci) frag.appendChild(document.createTextNode("\n\n"));
+    ch.toks.forEach((x, ti) => {
+      if (x.k === "w") {
+        const s = document.createElement("span");
+        s.className = "w" + (x.c ? " " + x.c : "") + (TELL_SET.has(x.t.toLowerCase()) ? " tell" : "");
+        s.textContent = x.t; s.dataset.c = ci; s.dataset.t = ti;
+        frag.appendChild(s);
+      } else frag.appendChild(document.createTextNode(x.t));
+    });
+  });
+  output.appendChild(frag);
+  updateOutMeta();
+}
+function updateOutMeta() {
+  const text = outputText();
+  const n = wordsOf(text).length;
+  $("outCount").textContent = chunks.length ? `${n} words` : "";
+  renderScore($("outScore"), $("outTells"), chunks.length ? analyze(text) : null);
+  $("copy").disabled = !chunks.length; $("again").disabled = !chunks.length || busy; $("undo").disabled = !undoStack.length;
+}
+function updateInMeta() {
+  const text = input.value;
+  $("inCount").textContent = `${wordsOf(text).length} words`;
+  renderScore($("inScore"), $("inTells"), analyze(text));
+}
+
+// ---------- LLM ----------
+async function chat(messages, { temperature = 0.8, max_tokens = 2048, json = false } = {}) {
+  const body = { model: MODEL, messages, temperature, top_p: 0.95, max_tokens, chat_template_kwargs: { enable_thinking: false } };
+  if (json) body.response_format = { type: "json_object" };
+  const r = await fetch("api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`LLM ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = await r.json();
+  return (j.choices?.[0]?.message?.content || "").trim();
+}
+function parseJSON(s) {
+  try { return JSON.parse(s); } catch (e) {}
+  const m = s.match(/\{[\s\S]*\}/); if (m) { try { return JSON.parse(m[0]); } catch (e) {} }
+  return null;
+}
+
+function splitChunks(text) {
+  const paras = text.replace(/\r\n/g, "\n").split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+  const out = []; let cur = [], words = 0;
+  for (const p of paras) {
+    const w = wordsOf(p).length;
+    if (cur.length && words + w > CHUNK_WORDS) { out.push(cur.join("\n\n")); cur = []; words = 0; }
+    cur.push(p); words += w;
+  }
+  if (cur.length) out.push(cur.join("\n\n"));
+  return out;
+}
+
+function cleanup(s) {
+  return s.replace(/^<\/?text>\s*|\s*<\/?text>$/g, "")
+    .replace(/^(?:here(?:'|’)s|here is)[^\n]*:\s*\n/i, "")
+    .replace(/\s*—\s*/g, ", ").replace(/ -- /g, ", ")
+    .replace(/,\s*,/g, ",").trim();
+}
+
+async function humanizeChunk(text, mode, strength, attempt) {
+  const temp = 0.75 + Math.min(attempt, 4) * 0.08;
+  const res = await chat([
+    { role: "system", content: SYSTEM },
+    { role: "user", content: `Mode: ${mode}. Strength: ${strength}.${attempt ? " Write a fresh version; do not reuse the phrasing of earlier attempts." : ""}\n\n<text>\n${text}\n</text>` },
+  ], { temperature: temp, max_tokens: Math.max(512, Math.round(wordsOf(text).length * 3)) });
+  return cleanup(res);
+}
+
+let attempts = 0;
+async function run(again) {
+  const text = input.value.trim();
+  if (!text || busy) return;
+  busy = true; attempts = again ? attempts + 1 : 0;
+  $("go").disabled = true; $("again").disabled = true;
+  const mode = $("mode").value, strength = $("strength").value;
+  const parts = splitChunks(text);
+  const results = new Array(parts.length);
+  let done = 0;
+  setStatus(""); $("status").innerHTML = `<span class="spin"></span> ${parts.length > 1 ? `0/${parts.length}` : "Rewriting…"}`;
+  try {
+    let next = 0;
+    async function worker() {
+      while (next < parts.length) {
+        const i = next++;
+        results[i] = await humanizeChunk(parts[i], mode, strength, attempts);
+        done++;
+        if (parts.length > 1) $("status").innerHTML = `<span class="spin"></span> ${done}/${parts.length}`;
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, parts.length) }, worker));
+    undoStack = [];
+    chunks = parts.map((p, i) => ({ orig: p, toks: diffTokens(p, results[i]) }));
+    renderOutput();
+    setStatus("");
+  } catch (e) {
+    setStatus(e.message, true);
+  } finally {
+    busy = false; $("go").disabled = false; updateOutMeta();
+  }
+}
+
+// ---------- word popover ----------
+let activeEl = null;
+function closePop() { pop.style.display = "none"; if (activeEl) activeEl.classList.remove("active"); activeEl = null; }
+
+function sentenceRange(toks, ti) {
+  let s = ti, e = ti;
+  while (s > 0 && !/^[.!?]$/.test(toks[s - 1].t) && !/\n/.test(toks[s - 1].t)) s--;
+  while (s < toks.length && toks[s].k === "s") s++;
+  while (e < toks.length - 1 && !/^[.!?]$/.test(toks[e].t) && !/\n/.test(toks[e + 1].t)) e++;
+  while (e + 1 < toks.length && /^["”’')\]]$/.test(toks[e + 1].t)) e++;
+  return [s, e];
+}
+
+function placePop(el) {
+  const r = el.getBoundingClientRect();
+  pop.style.display = "block";
+  const w = pop.offsetWidth;
+  let left = r.left + window.scrollX + r.width / 2 - w / 2;
+  left = Math.max(16 + window.scrollX, Math.min(left, window.scrollX + document.documentElement.clientWidth - w - 16));
+  pop.style.left = left + "px";
+  pop.style.top = (r.bottom + window.scrollY + 8) + "px";
+}
+
+function matchCase(word, like) {
+  if (like === like.toUpperCase() && like.length > 1 && /[A-Z]/.test(like)) return word.toUpperCase();
+  if (/^[A-Z]/.test(like)) return word.charAt(0).toUpperCase() + word.slice(1);
+  return word;
+}
+
+function snapshot() { undoStack.push(JSON.stringify(chunks.map(c => c.toks))); if (undoStack.length > 100) undoStack.shift(); }
+function undo() {
+  if (!undoStack.length) return;
+  const prev = JSON.parse(undoStack.pop());
+  chunks.forEach((c, i) => { c.toks = prev[i]; });
+  renderOutput();
+}
+
+function replaceRange(ci, s, e, text, mark) {
+  snapshot();
+  const toks = tokenize(text).map(t => ({ t, k: isSpace(t) ? "s" : isWord(t) ? "w" : "p", c: isWord(t) ? mark : "" }));
+  chunks[ci].toks.splice(s, e - s + 1, ...toks);
+  renderOutput();
+  const first = output.querySelector(`.w[data-c="${ci}"][data-t="${s}"]`) || output.querySelector(`.w[data-c="${ci}"][data-t="${s + 1}"]`);
+  if (first) for (let k = s; k < s + toks.length; k++) { const el = output.querySelector(`.w[data-c="${ci}"][data-t="${k}"]`); if (el) el.classList.add("flash"); }
+}
+
+async function openPop(el) {
+  closePop();
+  activeEl = el; el.classList.add("active");
+  const ci = +el.dataset.c, ti = +el.dataset.t;
+  const toks = chunks[ci].toks;
+  const word = toks[ti].t;
+  const [s, e] = sentenceRange(toks, ti);
+  const sentence = toks.slice(s, e + 1).map(x => x.t).join("");
+  const marked = toks.slice(s, ti).map(x => x.t).join("") + "[[" + word + "]]" + toks.slice(ti + 1, e + 1).map(x => x.t).join("");
+  pop.innerHTML = `<div class="ph"><b></b><small>alternatives in context</small></div><div class="syn"><span class="muted"><span class="spin"></span> thinking…</span></div>
+    <div class="sec"><button class="alt" id="rephraseBtn">Rephrase this sentence…</button><div id="alts"></div></div>`;
+  pop.querySelector(".ph b").textContent = word;
+  placePop(el);
+  $("rephraseBtn").onclick = () => rephrase(ci, s, e, sentence);
+
+  const key = word.toLowerCase() + "|" + marked;
+  try {
+    let syns = synCache.get(key);
+    if (!syns) {
+      const res = await chat([
+        { role: "system", content: "You are a precise thesaurus for an editor. Reply with JSON only." },
+        { role: "user", content: `Sentence: "${marked}"\n\nGive up to 8 replacements for the word in [[double brackets]] that fit this exact sentence: same part of speech, tense, number and register, so the sentence stays grammatical and keeps its meaning. Plain, natural words first; short phrases are fine. Do not include the word itself. Reply as {"synonyms": ["...", "..."]}.` },
+      ], { temperature: 0.3, max_tokens: 200, json: true });
+      const j = parseJSON(res);
+      syns = (j?.synonyms || []).map(x => String(x).trim()).filter(x => x && x.toLowerCase() !== word.toLowerCase()).slice(0, 8);
+      synCache.set(key, syns);
+    }
+    if (activeEl !== el) return;
+    const box = pop.querySelector(".syn"); box.innerHTML = "";
+    if (!syns.length) box.innerHTML = '<span class="muted">No good alternatives.</span>';
+    for (const sy of syns) {
+      const b = document.createElement("button"); b.textContent = matchCase(sy, word);
+      b.onclick = () => replaceRange(ci, ti, ti, matchCase(sy, word), "new");
+      box.appendChild(b);
+    }
+    // Offer the original wording back if this word was changed.
+    if (toks[ti].c) {
+      const origWords = new Set(wordsOf(chunks[ci].orig).map(w => w.toLowerCase()));
+      const back = syns.find(x => origWords.has(x.toLowerCase()));
+      if (back) [...box.children].find(b => b.textContent.toLowerCase() === back.toLowerCase())?.classList.add("orig");
+    }
+    placePop(el);
+  } catch (err) {
+    if (activeEl === el) pop.querySelector(".syn").innerHTML = `<span class="muted">${err.message}</span>`;
+  }
+}
+
+async function rephrase(ci, s, e, sentence) {
+  const alts = $("alts"), el = activeEl;
+  alts.innerHTML = '<div class="muted" style="margin-top:6px"><span class="spin"></span> rewriting…</div>';
+  const ctx = chunks[ci].toks.map(x => x.t).join("");
+  try {
+    const res = await chat([
+      { role: "system", content: SYSTEM + "\n\nFor this task reply with JSON only." },
+      { role: "user", content: `Paragraph for context:\n${ctx}\n\nGive 3 different human-sounding rewrites of just this sentence, each fitting the paragraph, same meaning and register, varied in structure and length:\n"${sentence}"\n\nReply as {"options": ["...", "...", "..."]}.` },
+    ], { temperature: 0.9, max_tokens: 600, json: true });
+    const opts = (parseJSON(res)?.options || []).map(x => cleanup(String(x))).filter(Boolean);
+    if (activeEl !== el) return;
+    alts.innerHTML = "";
+    for (const o of opts) {
+      const b = document.createElement("button"); b.className = "alt"; b.textContent = o;
+      b.onclick = () => replaceRange(ci, s, e, o, "new");
+      alts.appendChild(b);
+    }
+    placePop(el);
+  } catch (err) { alts.innerHTML = `<div class="muted">${err.message}</div>`; }
+}
+
+// ---------- wiring ----------
+output.addEventListener("click", ev => {
+  const el = ev.target.closest(".w");
+  if (el && !busy) { ev.stopPropagation(); openPop(el); }
+});
+document.addEventListener("click", ev => { if (!pop.contains(ev.target)) closePop(); });
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape") closePop();
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === "z" && document.activeElement !== input && undoStack.length) { ev.preventDefault(); undo(); }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") run(false);
+});
+window.addEventListener("resize", () => { if (activeEl) placePop(activeEl); });
+
+$("go").onclick = () => run(false);
+$("again").onclick = () => run(true);
+$("undo").onclick = undo;
+$("clear").onclick = () => { input.value = ""; store("input", ""); updateInMeta(); input.focus(); };
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(outputText()); }
+  catch (e) { const t = document.createElement("textarea"); t.value = outputText(); document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); }
+  $("copy").textContent = "Copied"; setTimeout(() => ($("copy").textContent = "Copy"), 1200);
+};
+$("showChanges").onchange = e => { output.classList.toggle("show-changes", e.target.checked); store("changes", e.target.checked ? "1" : "0"); };
+$("showTells").onchange = e => { output.classList.toggle("show-tells", e.target.checked); store("tells", e.target.checked ? "1" : "0"); };
+for (const id of ["mode", "strength"]) $(id).onchange = e => store(id, e.target.value);
+let t;
+input.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { updateInMeta(); store("input", input.value); }, 250); });
+
+(function init() {
+  input.value = load("input") || "";
+  for (const id of ["mode", "strength"]) { const v = load(id); if (v) $(id).value = v; }
+  if (load("changes") === "0") { $("showChanges").checked = false; output.classList.remove("show-changes"); }
+  if (load("tells") === "0") { $("showTells").checked = false; output.classList.remove("show-tells"); }
+  updateInMeta();
+})();
+</script>
+</body>
+</html>
