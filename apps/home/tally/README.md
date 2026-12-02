@@ -65,7 +65,7 @@ The `app: tally-postgres-backup` label lets the pod past the NetworkPolicy.
 | `POSTGRES_PASSWORD` | database password |
 | `TALLY_API_TOKEN` | bearer token the iOS app sends |
 | `TALLY_SECRET_KEY` | seals the SimpleFIN access URL and Plaid access tokens; losing it means reconnecting banks, nothing else |
-| `PLAID_ENV` / `PLAID_CLIENT_ID` / `PLAID_SECRET` | Plaid keys (optional; without them the server is SimpleFIN-only) |
+| `PLAID_ENV` / `PLAID_CLIENT_ID` / `PLAID_SECRET` | Plaid production keys (Trial plan, 10 Items). Source of truth: 1Password "plaid api" (RKE2 vault), which also holds the sandbox secret |
 | `tally-backup-identity` (separate secret) | age identity that decrypts NAS dumps; not mounted anywhere |
 
 SOPS is the only copy (the agents 1Password service account is read-only). Copy them
