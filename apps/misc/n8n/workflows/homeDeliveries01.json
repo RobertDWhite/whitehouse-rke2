@@ -1,0 +1,61 @@
+{
+  "id": "homeDeliveries01",
+  "name": "Home: deliveries",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "id": "a5b283df-b60f-5e49-b0c7-b88e718229ce",
+      "name": "Every 10 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/10 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "76f1e7be-3d7a-5580-a2f5-f505ed76a20a",
+      "name": "Check deliveries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// ---- Home Assistant REST client (HA_URL / HA_TOKEN) ----\nconst ha = (method, path, body) => helpers.httpRequest({\n  method, url: `${env('HA_URL')}${path}`, json: true, timeout: 20000, body,\n  headers: { Authorization: `Bearer ${env('HA_TOKEN')}` },\n});\nconst haTemplate = async (template) => ha('POST', '/api/template', { template });\n// ---- end Home Assistant REST client ----\n// Every 10 minutes: read Home Assistant's Mail and Packages sensors (that\n// integration owns the mailbox login) and post changes to the delivery room:\n// out for delivery, delivered (with the doorbell's last package detection),\n// exceptions, and the day's USPS Informed Delivery mail count.\n// Mail and Packages counts today's emails, so counts fall back to 0 at\n// midnight; only increases are announced.\nconst room = env('DELIVERY_ROOM', 'PROTECT');\nconst prefix = env('MAIL_PACKAGES_PREFIX', '');\nconst doorbell = env('DELIVERY_DOORBELL_EVENT', '');\nconst states = await ha('GET', '/api/states');\nconst re = new RegExp(`^sensor\\\\.${prefix || '.+?'}_mail_(.+)_(delivering|delivered|exception)$`);\nconst label = (c) => ({ usps: 'USPS', ups: 'UPS', fedex: 'FedEx', dhl: 'DHL', amazon: 'Amazon', home_depot: 'Home Depot',\n  royal_mail: 'Royal Mail', etsy: 'Etsy', shopify: 'Shopify' }[c] || c.replace(/_/g, ' ').replace(/\\b\\w/g, (m) => m.toUpperCase()));\nconst now = {};\nlet mail = null;\nlet doorbellAt = null;\nfor (const s of states) {\n  const m = s.entity_id.match(re);\n  if (m) {\n    const carrier = m[1].replace(/_packages$/, '');\n    // \"packages_delivered\" etc. are the all-carrier totals.\n    if (carrier === 'packages' || carrier === '') continue;\n    const n = Number(s.state);\n    if (Number.isFinite(n)) now[`${carrier}:${m[2]}`] = n;\n  } else if (/^sensor\\..+_mail_usps_mail$/.test(s.entity_id) && (!prefix || s.entity_id.startsWith(`sensor.${prefix}_mail_`))) {\n    mail = Number(s.state);\n  } else if (doorbell ? s.entity_id === doorbell : /^event\\..*doorbell.*_package$/.test(s.entity_id)) {\n    const t = Date.parse(s.state);\n    if (Number.isFinite(t) && (!doorbellAt || t > doorbellAt)) doorbellAt = t;\n  }\n}\nconst state = $getWorkflowStaticData('global');\nconst first = !state.counts;\nconst before = state.counts || {};\nstate.counts = now;\nconst today = new Date().toLocaleDateString('en-CA', { timeZone: env('GENERIC_TIMEZONE', 'America/New_York') });\nif (first) {\n  state.mailDay = today;\n  state.mailCount = mail ?? 0;\n  return [{ json: { baseline: true, sensors: Object.keys(now).length } }];\n}\nconst time = (t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: env('GENERIC_TIMEZONE', 'America/New_York') });\nconst lines = [];\nconst sorted = Object.keys(now).sort();\nfor (const kind of ['exception', 'delivering', 'delivered']) {\n  for (const key of sorted.filter((k) => k.endsWith(`:${kind}`))) {\n    const add = now[key] - (before[key] || 0);\n    if (add <= 0) continue;\n    const name = label(key.split(':')[0]);\n    const n = add > 1 ? ` (${add})` : '';\n    if (kind === 'exception') lines.push(`⚠️ ${name}: delivery exception${n}`);\n    else if (kind === 'delivering') lines.push(`🚚 ${name}: out for delivery${n}`);\n    else {\n      const seen = doorbellAt && Date.now() - doorbellAt < 3 * 3600e3 ? ` (doorbell saw a package at ${time(doorbellAt)})` : '';\n      lines.push(`📦 ${name}: delivered${n}${seen}`);\n    }\n  }\n}\nif (mail !== null) {\n  if (state.mailDay !== today) { state.mailDay = today; state.mailCount = 0; }\n  if (mail > (state.mailCount || 0)) {\n    lines.push(`✉️ USPS Informed Delivery: ${mail} piece${mail === 1 ? '' : 's'} of mail today`);\n  }\n  state.mailCount = Math.max(state.mailCount || 0, mail);\n}\nif (!lines.length) return [{ json: { changes: 0 } }];\nawait notify(room, { title: 'Deliveries', message: lines.join('\\n'), click: env('HA_URL') });\nreturn [{ json: { changes: lines.length } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Every 10 minutes": {
+      "main": [
+        [
+          {
+            "node": "Check deliveries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "description": "Every 10 minutes: Home Assistant Mail and Packages sensors -> out for delivery / delivered / exception / USPS mail count in the delivery room."
+  }
+}
