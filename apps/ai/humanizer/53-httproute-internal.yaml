@@ -1,0 +1,22 @@
+# Internal (tailnet/LAN) only.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: humanizer-internal
+  namespace: humanizer
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-internal-white-fm
+  hostnames:
+    - humanize.internal.white.fm
+  rules:
+    # Envoy Gateway's default 15s request timeout is too short for a long
+    # document; each chunk is usually a few seconds on the GB10.
+    - timeouts:
+        request: "300s"
+        backendRequest: "300s"
+      backendRefs:
+        - name: humanizer
+          port: 8080

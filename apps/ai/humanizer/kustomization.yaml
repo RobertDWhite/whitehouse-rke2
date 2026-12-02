@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 20-deployment.yaml
+  - 30-service.yaml
+  - 53-httproute-internal.yaml
+  - 60-networkpolicy.yaml
+
+# Hash suffix rolls the pod when the page or nginx config changes.
+configMapGenerator:
+  - name: humanizer-site
+    namespace: humanizer
+    files:
+      - src/index.html
+      - src/nginx.conf
+
+images:
+  - name: nginx
+    newTag: "1.31-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae"
