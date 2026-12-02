@@ -10,9 +10,12 @@ tailnet only).
 unpublishes it to match its `active` flag. The files are mounted from a
 generated ConfigMap, so changing one rolls the pod.
 
-- **Changing a workflow:** edit it in the UI, then run
-  `scripts/export-workflow.sh <workflow-id>` and commit the file. A UI-only
-  change to a managed workflow is overwritten on the next rollout.
+- **Changing a workflow:** edit the Code node scripts in `src/js/` and the
+  wiring in `src/build.py`, run `python3 apps/misc/n8n/src/build.py`, and
+  commit both the sources and the regenerated `workflows/*.json`. `//@include
+  lib_x` pastes a shared helper (the Code node sandbox has no imports). A
+  UI-only change to a managed workflow is overwritten on the next rollout;
+  `scripts/export-workflow.sh` exports one if you prototype in the UI.
 - **New workflow:** build it in the UI, export it the same way, and add the
   file to `configMapGenerator` in `kustomization.yaml`. Workflows without a
   file are left alone and are not backed up by Git.
@@ -100,10 +103,62 @@ request:
   list so the next AMC pass (within 5 minutes) processes it again. For
   "already exists" skips, deal with the library copy first.
 
+## Ops: recovery desk and daily digest (`opsRecovery00001`)
+
+The vpn-proxy and dns watchdogs heal routine failures by themselves. This
+workflow covers what they leave to a human and posts to the Matrix **Server**
+room:
+
+- **Every 5 minutes:** every VPN backend down (the kill switch holds; routes
+  are never changed, the fix is the VPN), fewer than `DNS_MIN_SERVING`
+  Technitium pods answering, dnscrypt-proxy down, pods in CrashLoopBackOff
+  longer than `OPS_CRASHLOOP_MINUTES`, IntelOwl jobs pending longer than
+  `OPS_INTELOWL_STUCK_HOURS`. Each problem is posted once (again after
+  `OPS_RENOTIFY_HOURS`) with signed links (Restart, Restart pod, Restart VPN
+  backends, Flush DNS cache) and a "Recovered" note when it clears.
+- **Daily 08:30:** Argo CD apps unhealthy or out of sync for over a day,
+  ClusterSecretStores not ready, CronJobs whose last run failed, pods pending
+  over an hour. Silent when there is nothing to report.
+
+Kubernetes access is the `n8n` service account (`70-rbac.yaml`): read-only
+cluster-wide, and `n8n-restarter` (patch Deployments/StatefulSets, delete
+pods) bound only in the namespaces of `RECOVERY_RESTART_NAMESPACES` (the
+Technitium binding lives in `platform/networking/technitium`). The token is
+in env (`K8S_TOKEN`) because Code nodes cannot read files.
+
+## Home: unknown faces (`homeFaces0000001`)
+
+Every 2 minutes n8n reads new Double Take matches. A face that passed the size
+checks but matched nobody goes to the **Protect** room (one per camera per
+`FACE_COOLDOWN_MINUTES`) with a **Review** link: the page shows the boxed
+snapshot and a button per trained person, a new-name field and Ignore.
+Pressing a name calls Double Take `POST /api/train/add/<name>` with the match,
+so answering trains recognition. With `FACE_AWAY_ALERT`, a known face while
+every `person.*` in Home Assistant is away is flagged too. Names come from
+Double Take at runtime; none are stored in this repo.
+
+## Home: weekly device health (`homeHealth000001`)
+
+Sunday 10:00, **Server** room: Home Assistant devices with unavailable
+entities (new this week, back since last week, still out) and batteries below
+`HA_BATTERY_LOW_PERCENT`. (n8n has no webhook in the Home Assistant room.)
+
+## Media: new arrivals and weekly Plex summary (`mediaArrEvents01`)
+
+Radarr and Sonarr have a Webhook connection (On Import / On Upgrade) to
+`http://n8n.n8n.svc.cluster.local:5678/webhook/media/arr`, Basic auth user
+`n8n`, password `INBOUND_TOKEN_ARR`. Movies post "Now available" at once;
+episodes are grouped per series after 90 quiet seconds, so a season pack is
+one message. Sunday 18:00: Tautulli plays, top movies, shows and users for the
+week. qBittorrent stall checks are not built: the NAS qBittorrent API refuses
+connections from the cluster.
+
 ## Operations
 
 - Image: `docker.io/n8nio/n8n` (stable channel). Renovate bumps it.
 - Executions are pruned after 14 days (`EXECUTIONS_DATA_MAX_AGE=336`).
+- `25-config.yaml` and the Secret are not hashed into the pod template: after
+  changing only those, delete the n8n pod once Argo CD has synced.
 - The Code node sandbox has no `URL`/`URLSearchParams`. Workflows build URLs
   by hand.
 - IntelOwl and Yeti were unhealthy when this was set up (IntelOwl's worker

@@ -1,0 +1,163 @@
+# Service account for the ops workflow (opsRecovery00001).
+# Read access cluster-wide; restarts only in the namespaces bound below, which
+# must match RECOVERY_RESTART_NAMESPACES in 25-config.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: n8n
+  namespace: n8n
+automountServiceAccountToken: false
+---
+# Long-lived token for K8S_TOKEN (Code nodes cannot read the projected file).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: n8n-k8s-token
+  namespace: n8n
+  annotations:
+    kubernetes.io/service-account.name: n8n
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: n8n-observer
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, replicasets]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list]
+  - apiGroups: [external-secrets.io]
+    resources: [clustersecretstores]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: n8n-observer
+subjects:
+  - kind: ServiceAccount
+    name: n8n
+    namespace: n8n
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: n8n-observer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: n8n-restarter
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: n8n-restarter
+  namespace: media
+subjects:
+  - kind: ServiceAccount
+    name: n8n
+    namespace: n8n
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: n8n-restarter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: n8n-restarter
+  namespace: intelowl
+subjects:
+  - kind: ServiceAccount
+    name: n8n
+    namespace: n8n
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: n8n-restarter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: n8n-restarter
+  namespace: face-recognition
+subjects:
+  - kind: ServiceAccount
+    name: n8n
+    namespace: n8n
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: n8n-restarter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: n8n-restarter
+  namespace: matrix
+subjects:
+  - kind: ServiceAccount
+    name: n8n
+    namespace: n8n
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: n8n-restarter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: n8n-restarter
+  namespace: tautulli
+subjects:
+  - kind: ServiceAccount
+    name: n8n
+    namespace: n8n
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: n8n-restarter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: n8n-restarter
+  namespace: misp
+subjects:
+  - kind: ServiceAccount
+    name: n8n
+    namespace: n8n
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: n8n-restarter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: n8n-restarter
+  namespace: yeti
+subjects:
+  - kind: ServiceAccount
+    name: n8n
+    namespace: n8n
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: n8n-restarter

@@ -1,0 +1,61 @@
+{
+  "id": "homeHealth000001",
+  "name": "Home: weekly device health",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "id": "4792749a-0a61-54b3-ba99-fb295af922aa",
+      "name": "Sunday 10:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * 0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f624e696-c71a-517f-a25f-011974c86df4",
+      "name": "Device health report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// ---- Home Assistant REST client (HA_URL / HA_TOKEN) ----\nconst ha = (method, path, body) => helpers.httpRequest({\n  method, url: `${env('HA_URL')}${path}`, json: true, timeout: 20000, body,\n  headers: { Authorization: `Bearer ${env('HA_TOKEN')}` },\n});\nconst haTemplate = async (template) => ha('POST', '/api/template', { template });\n// ---- end Home Assistant REST client ----\n// Weekly: devices with unavailable entities and batteries below\n// HA_BATTERY_LOW_PERCENT, compared with last week.\nconst low = Number(env('HA_BATTERY_LOW_PERCENT', '20'));\nconst tpl = `{% set ns = namespace(dev=[], bat=[]) %}\n{% for s in states if s.state == 'unavailable' and s.domain not in ['button','scene','event','update','automation','script','input_button'] %}\n{% set ns.dev = ns.dev + [device_attr(s.entity_id, 'name_by_user') or device_attr(s.entity_id, 'name') or s.name] %}\n{% endfor %}\n{% for s in states.sensor if s.attributes.device_class == 'battery' and s.state | is_number and s.state | float < ${low} %}\n{% set ns.bat = ns.bat + [[device_attr(s.entity_id, 'name_by_user') or device_attr(s.entity_id, 'name') or s.name, s.state | float | round(0)]] %}\n{% endfor %}\n{{ {'unavailable': ns.dev | unique | list, 'battery': ns.bat} | tojson }}`;\nconst raw = await haTemplate(tpl);\nconst data = typeof raw === 'string' ? JSON.parse(raw) : raw;\nconst state = $getWorkflowStaticData('global');\nconst before = new Set(state.lastUnavailable || []);\nconst unavailable = (data.unavailable || []).filter(Boolean).sort();\nconst added = unavailable.filter((d) => !before.has(d));\nconst fixed = [...before].filter((d) => !unavailable.includes(d));\nstate.lastUnavailable = unavailable;\nconst battery = (data.battery || []).sort((a, b) => a[1] - b[1]);\nconst lines = [];\nlines.push(`${unavailable.length} devices with unavailable entities${added.length ? ` (${added.length} new this week)` : ''}.`);\nif (added.length) lines.push('New:', ...added.slice(0, 20).map((d) => `• ${d}`));\nif (fixed.length) lines.push(`Back since last week: ${fixed.slice(0, 15).join(', ')}`);\nif (unavailable.length && unavailable.length !== added.length) lines.push(`Still unavailable: ${unavailable.filter((d) => before.has(d)).slice(0, 25).join(', ')}`);\nlines.push('', battery.length ? `Batteries below ${low}%:` : `No batteries below ${low}%.`, ...battery.slice(0, 25).map(([n, v]) => `• ${n}: ${v}%`));\nawait notify('SERVER', { title: 'Home Assistant weekly device health', message: lines.join('\\n').slice(0, 3800), click: env('HA_URL') });\nreturn [{ json: { unavailable: unavailable.length, battery: battery.length } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Sunday 10:00": {
+      "main": [
+        [
+          {
+            "node": "Device health report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "description": "Sunday 10:00: Home Assistant devices with unavailable entities and low batteries, compared with last week."
+  }
+}
