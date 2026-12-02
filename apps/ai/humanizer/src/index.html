@@ -137,7 +137,7 @@ label.toggle { display: inline-flex; gap: 6px; align-items: center; font-size: 1
     </div>
   </section>
 </main>
-<p class="hint">The AI % is a perplexity detector. It runs on qwen-flash and measures how predictable each word is, the same signal GPTZero and similar tools use. It was calibrated on pre-2020 human writing and on LLM output. Each chunk is rewritten up to three times until it scores below 35%. Shaded sentences still read as AI: click a word in one to swap it, and the score updates. The yellow chips are stock “AI” words. Commercial detectors use their own models, so treat this as a strong hint, not a guarantee.</p>
+<p class="hint">AI % comes from an ensemble of three open trained detectors (fakespot RoBERTa, desklib DeBERTa-v3, and vanguard ModernBERT, a PAN-CLEF 2026 leaderboard model) running on the 5090. It was calibrated so that 50% = flagged, a point only ~3% of pre-2020 human writing crosses. On a mixed benchmark it caught 96% of AI text, including all GPT-4 samples. Humanize drafts several rewrites, keeps the one the detector likes best, then rewrites the sentences that still carry the most AI signal. Shaded sentences are the ones still pulling the score up. Commercial detectors (Turnitin, GPTZero) use their own models, so a low score here is strong evidence, not a guarantee.</p>
 
 <div id="pop"></div>
 
@@ -147,68 +147,65 @@ const MODEL = "qwen3.6-35b-a3b";
 const CHUNK_WORDS = 280;
 const CONCURRENCY = 3;
 
-// Prompt + sampling were tuned against the perplexity detector below: this
-// prompt at temperature ~1.3 / top_k 20 took qwen-written text from a median
-// 97% AI to 14% (0 of 16 flagged) while staying fluent.
-const SYSTEM = `You are a human editor rewriting a draft so it no longer reads as machine-generated. Detectors flag text whose every next word is the most predictable choice. Your job is to make the wording less predictable while keeping it correct, natural and faithful.
+// Prompt, sampling and the candidates + hill-climb pipeline were tuned against
+// the ensemble detector (see README): GPT-4/ChatGPT/qwen text went from 12/12
+// flagged to 0/12 with best-of-4 + one sentence-polish round.
+const SYSTEM = `Rewrite the text the way a knowledgeable person writes when drafting it themselves, not the way a language model writes. Keep every fact, name, number, quotation, citation, scripture reference and technical term, the argument and its order, the register, paragraph breaks, and roughly the same length. Do not add claims.
 
-Keep: every fact, name, number, quotation, citation, scripture reference and technical term; the argument and its order; the register (academic stays academic); paragraph breaks; length within about 10%. Never add new claims or examples.
-
-How a human writes differently:
-- Word choice: pick the specific, slightly unexpected but exact word over the safe generic one. Use concrete verbs. Use the occasional idiom or plain colloquial turn where the register allows.
-- Rhythm: real writers are uneven. Put a four-word sentence next to a thirty-word one. Start some sentences with "And", "But", "Still", a subordinate clause, or the object. Use a parenthetical aside or a colon now and then.
-- Stance: let the writer's judgment show ("I think", "oddly", "to be fair") when the original takes a position and the register allows it. Do not invent opinions.
-- Drop filler and throat-clearing. Avoid tidy summary sentences, "Ultimately...", "In conclusion...", balanced "while X, Y" openers, and lists of exactly three.
-- Never use: delve, tapestry, testament, pivotal, crucial, realm, landscape, navigate, foster, underscore, showcase, intricate, multifaceted, nuanced, robust, seamless, leverage, utilize, furthermore, moreover, additionally, notably, "it is important to note", "plays a vital role", "serves as", "not only... but also". No em dashes.
+What separates human drafts from model text:
+- Humans are specific and a bit blunt. They state the point, then support it. They don't announce what they're about to say or sum up what they just said.
+- Uneven rhythm. A short sentence. Then a longer one that runs on with a clause or two because the thought needed it. Occasional fragment if the register allows.
+- Plain, concrete words. Fewer adjectives and adverbs. No stacked abstractions ("complex dynamics", "key insights", "significant implications").
+- No symmetrical structures: no "while X, Y" openers, no "not only/but also", no lists of exactly three, no "This highlights/underscores/demonstrates" sentences.
+- Transitions are sparse and simple ("But", "So", "Still", "That said") or absent.
+- Mild idiosyncrasy: an aside in parentheses, a colon, a rhetorical turn the writer would plausibly use. Keep it natural, not quirky.
+- Never use: delve, tapestry, testament, pivotal, crucial, realm, landscape, navigate, foster, underscore, showcase, intricate, multifaceted, nuanced, robust, seamless, leverage, utilize, furthermore, moreover, additionally, notably, ultimately, "it is important to note", "plays a vital role", "serves as", "in conclusion". No em dashes.
 
 Modes: "standard" = clear general prose. "academic" = formal, precise, discipline-appropriate, no contractions, no first person unless the original uses it. "casual" = relaxed and conversational, contractions welcome. "simple" = plain words, but still uneven sentence lengths. "keep-voice" = minimal edits, keep the writer's phrasing wherever it already sounds human.
-Strength: "light" = change only the most predictable phrasing; "medium" = rework phrasing and rhythm sentence by sentence; "strong" = freely restructure sentences and paragraph flow while keeping meaning.
+Strength: "light" = change only the most machine-sounding phrasing; "medium" = rework phrasing and rhythm sentence by sentence; "strong" = freely restructure sentences and paragraph flow while keeping meaning.
 
 Output only the rewritten text.`;
+const SENT_SYSTEM = SYSTEM.replace("Rewrite the text the way", "Rewrite ONE sentence of a paragraph the way")
+  .replace("Output only the rewritten text.", "Output only the rewritten sentence, nothing else.");
 
 // Sampling per strength. Higher temperature = less predictable wording.
 const SAMPLING = {
-  light:  { temperature: 1.0,  top_p: 0.92, top_k: 40 },
-  medium: { temperature: 1.2,  top_p: 0.9,  top_k: 30 },
-  strong: { temperature: 1.35, top_p: 0.9,  top_k: 20 },
+  light:  { temperature: 1.1,  top_p: 0.92, top_k: 40 },
+  medium: { temperature: 1.3,  top_p: 0.9,  top_k: 30 },
+  strong: { temperature: 1.4,  top_p: 0.9,  top_k: 20 },
 };
-const MAX_TRIES = 3;          // rewrite attempts per chunk while it still scores as AI
-const PASS = 0.35;            // stop retrying once P(AI) is under this
+// Per strength: parallel full rewrites (best one kept), then rounds of
+// sentence polishing, worst sentence first, keeping only changes that lower P(AI).
+const PLAN = { light: { cands: 2, rounds: 0 }, medium: { cands: 3, rounds: 1 }, strong: { cands: 4, rounds: 2 } };
+const PASS = 0.25;            // stop optimising a chunk once P(AI) is under this
+const SENT_ALTS = 3;          // alternatives tried per sentence
+const MAX_SENT_EDITS = 8;     // per round
 
-// ---------- perplexity detector ----------
-// Logistic regression on (ln perplexity, top-1 token rate, logprob stdev)
-// under qwen-flash. Fit on 60 pre-2020 human texts (HN comments, journal
-// abstracts) vs 38 LLM texts: 61/62 human and 37/38 AI classified correctly.
-const DET = { wl: -1.409, wt: 8.314, ws: -1.93, b: 2.067 };
-function detProb(toks) {
-  const n = toks.length;
-  if (n < 12) return null;
-  let sum = 0, top1 = 0;
-  for (const x of toks) { sum += x.lp; if (x.rank === 1) top1++; }
-  const mean = sum / n;
-  const sd = Math.sqrt(toks.reduce((a, x) => a + (x.lp - mean) ** 2, 0) / n);
-  const ppl = Math.exp(-mean);
-  const z = DET.wl * Math.log(ppl) + DET.wt * (top1 / n) + DET.ws * sd + DET.b;
-  return { p: 1 / (1 + Math.exp(-z)), ppl, top1: top1 / n, sd, n };
-}
-async function detect(text) {
-  const r = await fetch("api/score", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: MODEL, prompt: text, max_tokens: 1, temperature: 0, prompt_logprobs: 0 }) });
+// ---------- detector ----------
+// humanizer-detector: fakespot RoBERTa + desklib DeBERTa + vanguard ModernBERT,
+// logistic ensemble. p = 0.5 is the 3%-false-positive point on human text.
+async function detectMany(texts) {
+  const r = await fetch("api/detect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texts }) });
   if (!r.ok) throw new Error(`detector ${r.status}`);
-  const pl = (await r.json()).choices?.[0]?.prompt_logprobs || [];
-  // Character offsets, computed back from the end because the first token
-  // carries no logprob (and so no decoded text).
-  const toks = [];
-  let end = text.length;
-  for (let i = pl.length - 1; i >= 1; i--) {
-    const d = pl[i]; if (!d) continue;
-    const v = Object.values(d)[0];
-    const len = (v.decoded_token || "").length;
-    toks.push({ lp: v.logprob, rank: v.rank, s: Math.max(0, end - len), e: end });
-    end -= len;
-  }
-  toks.reverse();
-  return { toks, ...(detProb(toks) || { p: null }) };
+  return (await r.json()).results;
+}
+// Sentence spans [start, end) in text, trailing whitespace included.
+function sentenceSpans(text) {
+  const spans = []; const re = /[^.!?\n]*(?:[.!?]+["”’')\]]*\s*|\n+|$)/g; let m;
+  while ((m = re.exec(text)) && m[0].length) if (m[0].trim()) spans.push([m.index, m.index + m[0].length]);
+  return spans;
+}
+// Score a chunk plus leave-one-out scores: how much P(AI) drops when each
+// sentence is removed = that sentence's share of the AI signal.
+async function scoreChunkText(text) {
+  const spans = sentenceSpans(text);
+  const loo = spans.length >= 3 && spans.length <= 60;
+  const texts = [text];
+  if (loo) for (const [a, b] of spans) texts.push((text.slice(0, a) + text.slice(b)).trim());
+  const res = [];
+  for (let i = 0; i < texts.length; i += 64) res.push(...await detectMany(texts.slice(i, i + 64)));
+  const p = res[0].p;
+  return { ...res[0], drops: loo ? spans.map(([a, b], i) => ({ a, b, drop: p - res[i + 1].p })) : [] };
 }
 
 // ---------- AI-tell heuristics ----------
@@ -255,7 +252,7 @@ function analyze(text) {
   return { found, cv, n, sentences: lens.length };
 }
 
-// det: {p, ppl, top1, sd, n} | "loading" | {error} | null
+// det: {p, fakespot, desklib, vanguard} | "loading" | {error} | null
 function renderScore(el, tellsEl, a, det) {
   if (!det) el.innerHTML = "";
   else if (det === "loading") el.innerHTML = '<span class="spin"></span> scoring…';
@@ -263,9 +260,10 @@ function renderScore(el, tellsEl, a, det) {
   else if (det.p == null) el.innerHTML = "too short to score";
   else {
     const pct = Math.round(det.p * 100);
-    const color = det.p < 0.35 ? "var(--good)" : det.p < 0.65 ? "var(--warn)" : "var(--bad)";
-    const label = det.p < 0.35 ? "likely human" : det.p < 0.65 ? "mixed" : "likely AI";
-    el.title = `Perplexity detector (qwen-flash)\nP(AI) ${pct}%\nPerplexity ${det.ppl.toFixed(1)} (human text is usually 8+, AI 2-6)\nTop-1 token rate ${(det.top1 * 100).toFixed(0)}% (human ~40-50%, AI 55-70%)\n${det.n} tokens`;
+    const color = det.p < 0.25 ? "var(--good)" : det.p < 0.5 ? "var(--warn)" : "var(--bad)";
+    const label = det.p < 0.25 ? "likely human" : det.p < 0.5 ? "uncertain" : "likely AI";
+    const c = x => x == null ? "?" : Math.round(x * 100) + "%";
+    el.title = `Ensemble of three trained detectors\nP(AI) ${pct}%  (50% = flagged; ~3% of human writing scores above it)\nfakespot RoBERTa ${c(det.fakespot)} · desklib DeBERTa ${c(det.desklib)} · vanguard ModernBERT ${c(det.vanguard)}`;
     el.innerHTML = `<span class="meter"><i style="width:${Math.max(4, pct)}%;background:${color}"></i></span>AI ${pct}% · ${label}`;
   }
   tellsEl.innerHTML = "";
@@ -319,24 +317,18 @@ function load(k) { try { return localStorage.getItem("humanizer." + k); } catch 
 function outputText() { return chunks.map(c => c.toks.map(x => x.t).join("")).join("\n\n"); }
 function setStatus(msg, err) { $("status").textContent = msg || ""; $("status").className = err ? "err" : ""; }
 
-// Per-sentence P(AI) for a chunk, as a Uint8Array flag per output token.
+// Shade sentences that carry the AI signal (leave-one-out drop), only when
+// the chunk as a whole is not already clean.
 function aiSentenceFlags(ch) {
   const flags = new Uint8Array(ch.toks.length);
-  if (!ch.det || !ch.det.toks || ch.det.p == null) return flags;
-  const starts = []; let pos = 0;
-  for (const x of ch.toks) { starts.push(pos); pos += x.t.length; }
-  let s = 0;
-  const close = e => {
-    if (e < s) return;
-    const a = starts[s], b = starts[e] + ch.toks[e].t.length;
-    const sub = ch.det.toks.filter(x => x.s >= a - 1 && x.e <= b + 1);
-    const d = detProb(sub);
-    if (d && d.p > 0.75) for (let k = s; k <= e; k++) flags[k] = 1;  // ~6% of human sentences, ~79% of AI
-  };
+  const d = ch.det;
+  if (!d || d === "loading" || d.error || d.p == null || d.p < PASS || !d.drops) return flags;
+  const hot = d.drops.filter(x => x.drop > Math.max(0.03, 0.15 * d.p));
+  let pos = 0;
   ch.toks.forEach((x, i) => {
-    if (/^[.!?]$/.test(x.t) || /\n/.test(x.t)) { close(i); s = i + 1; }
+    const mid = pos + x.t.length / 2; pos += x.t.length;
+    if (hot.some(h => mid >= h.a && mid < h.b)) flags[i] = 1;
   });
-  close(ch.toks.length - 1);
   return flags;
 }
 
@@ -363,13 +355,19 @@ function renderOutput() {
   updateOutMeta();
 }
 
-// Overall detector result across chunks, from the pooled token stats.
+// Overall detector result: chunk scores weighted by word count.
+function combineDet(items) {   // [{det, words}]
+  if (!items.length) return null;
+  if (items.some(x => x.det === "loading")) return "loading";
+  const err = items.find(x => x.det && x.det.error); if (err) return err.det;
+  let w = 0; const acc = { p: 0, fakespot: 0, desklib: 0, vanguard: 0 };
+  for (const { det, words } of items) { if (!det || det.p == null) continue; w += words; for (const k in acc) acc[k] += (det[k] ?? 0) * words; }
+  if (!w) return { p: null };
+  for (const k in acc) acc[k] /= w;
+  return acc;
+}
 function pooledDet() {
-  if (!chunks.length) return null;
-  if (chunks.some(c => c.det === "loading")) return "loading";
-  const err = chunks.find(c => c.det && c.det.error); if (err) return err.det;
-  const all = chunks.flatMap(c => (c.det && c.det.toks) || []);
-  return detProb(all) || { p: null };
+  return combineDet(chunks.map(c => ({ det: c.det, words: wordsOf(c.toks.map(x => x.t).join("")).length })));
 }
 function updateOutMeta() {
   const text = outputText();
@@ -387,7 +385,11 @@ async function updateInMeta() {
   const seq = ++inSeq;
   renderScore($("inScore"), $("inTells"), a, "loading");
   let det;
-  try { det = await detect(text.slice(0, 40000)); } catch (e) { det = { error: e.message }; }
+  try {
+    const parts = splitChunks(text).slice(0, 64);
+    const res = await detectMany(parts);
+    det = combineDet(res.map((r, i) => ({ det: r, words: wordsOf(parts[i]).length })));
+  } catch (e) { det = { error: e.message }; }
   if (seq === inSeq) renderScore($("inScore"), $("inTells"), a, det);
 }
 // Re-score one chunk after a manual edit (debounced).
@@ -397,7 +399,7 @@ function rescoreChunk(ci) {
   rescoreTimers[ci] = setTimeout(async () => {
     const ch = chunks[ci]; if (!ch) return;
     const text = ch.toks.map(x => x.t).join("");
-    try { const d = await detect(text); if (chunks[ci] === ch && ch.toks.map(x => x.t).join("") === text) { ch.det = d; renderOutput(); } }
+    try { const d = await scoreChunkText(text); if (chunks[ci] === ch && ch.toks.map(x => x.t).join("") === text) { ch.det = d; renderOutput(); } }
     catch (e) { /* keep the old score */ }
   }, 700);
 }
@@ -439,29 +441,52 @@ function cleanup(s) {
 
 function rewriteOnce(text, mode, strength, attempt) {
   const base = SAMPLING[strength] || SAMPLING.medium;
-  const temperature = Math.min(1.5, base.temperature + attempt * 0.08);
+  const temperature = Math.min(1.5, base.temperature + (attempt % 4) * 0.04);
   return chat([
     { role: "system", content: SYSTEM },
-    { role: "user", content: `Mode: ${mode}. Strength: ${strength}.${attempt ? " Write a fresh version with different wording from any earlier attempt." : ""}\n\n<text>\n${text}\n</text>` },
+    { role: "user", content: `Mode: ${mode}. Strength: ${strength}.\n\n<text>\n${text}\n</text>` },
   ], { ...base, temperature, max_tokens: Math.max(512, Math.round(wordsOf(text).length * 3)) }).then(cleanup);
 }
 
-// Rewrite, score with the detector, and retry while it still reads as AI.
-// Keeps the lowest-scoring attempt.
-async function humanizeChunk(text, mode, strength, round, onTry) {
-  let best = null;
-  for (let k = 0; k < MAX_TRIES; k++) {
-    const attempt = round * MAX_TRIES + k;
-    const out = await rewriteOnce(text, mode, strength, attempt);
-    if (!out) continue;
-    let det;
-    try { det = await detect(out); } catch (e) { return { text: out, det: { error: e.message } }; }
-    if (!best || (det.p ?? 1) < (best.det.p ?? 1)) best = { text: out, det };
-    if (onTry) onTry(k + 1, det);
-    if (det.p == null || det.p < PASS) break;
+// 1) several full rewrites in parallel, keep the one the detector likes best;
+// 2) polish: rewrite the sentences carrying the most AI signal, keeping a
+//    change only if the whole chunk's P(AI) goes down.
+async function humanizeChunk(text, mode, strength, round, progress) {
+  const plan = PLAN[strength] || PLAN.medium;
+  progress("drafting");
+  const cands = (await Promise.all(Array.from({ length: plan.cands }, (_, k) =>
+    rewriteOnce(text, mode, strength, round * plan.cands + k).catch(() => "")))).filter(Boolean);
+  if (!cands.length) throw new Error("empty rewrite");
+  let res;
+  try { res = await detectMany(cands); } catch (e) { return { text: cands[0], det: { error: e.message } }; }
+  let bi = 0; res.forEach((r, i) => { if (r.p < res[bi].p) bi = i; });
+  let cur = cands[bi];
+  let det = await scoreChunkText(cur);
+  for (let r = 0; r < plan.rounds && det.p >= PASS; r++) {
+    const order = det.drops.length
+      ? det.drops.map((d, i) => [d.drop, i]).filter(x => x[0] > 0).sort((x, y) => y[0] - x[0]).map(x => x[1])
+      : sentenceSpans(cur).map((_, i) => i);
+    for (const si of order.slice(0, MAX_SENT_EDITS)) {
+      if (det.p < PASS) break;
+      progress(`polishing · ${Math.round(det.p * 100)}%`);
+      const sp = sentenceSpans(cur)[si]; if (!sp) continue;
+      const sent = cur.slice(sp[0], sp[1]);
+      const core = sent.trim(); if (wordsOf(core).length < 4) continue;
+      const lead = sent.match(/^\s*/)[0], trail = sent.match(/\s*$/)[0];
+      const alts = (await Promise.all(Array.from({ length: SENT_ALTS }, () => chat([
+        { role: "system", content: SENT_SYSTEM },
+        { role: "user", content: `Mode: ${mode}.\n\nParagraph:\n${cur}\n\nRewrite only this sentence so it fits the paragraph:\n${core}` },
+      ], { ...SAMPLING.strong, temperature: 1.3, max_tokens: 300 }).then(cleanup).catch(() => ""))))
+        .map(a => a.replace(/^["“]|["”]$/g, "").trim()).filter(a => a && !a.includes("\n"));
+      if (!alts.length) continue;
+      const variants = alts.map(a => cur.slice(0, sp[0]) + lead + a + trail + cur.slice(sp[1]));
+      let vr; try { vr = await detectMany(variants); } catch (e) { break; }
+      let vb = -1; vr.forEach((x, i) => { if (x.p < det.p && (vb < 0 || x.p < vr[vb].p)) vb = i; });
+      if (vb >= 0) { cur = variants[vb]; det = { ...vr[vb], drops: det.drops }; }
+    }
+    det = await scoreChunkText(cur);
   }
-  if (!best) throw new Error("empty rewrite");
-  return best;
+  return { text: cur, det };
 }
 
 let attempts = 0;
@@ -473,16 +498,19 @@ async function run(again) {
   const mode = $("mode").value, strength = $("strength").value;
   const parts = splitChunks(text);
   const results = new Array(parts.length);
-  let done = 0, retries = 0;
-  const show = () => { $("status").innerHTML = `<span class="spin"></span> ${parts.length > 1 ? `${done}/${parts.length}` : "Rewriting…"}${retries ? ` · ${retries} retr${retries > 1 ? "ies" : "y"} (still read as AI)` : ""}`; };
+  let done = 0; const phase = {};
+  const show = () => {
+    const ph = Object.values(phase).filter(Boolean)[0] || "";
+    $("status").innerHTML = `<span class="spin"></span> ${parts.length > 1 ? `${done}/${parts.length} · ` : ""}${ph || "rewriting…"}`;
+  };
   setStatus(""); show();
   try {
     let next = 0;
     async function worker() {
       while (next < parts.length) {
         const i = next++;
-        results[i] = await humanizeChunk(parts[i], mode, strength, attempts, (k) => { if (k > 1) { retries++; show(); } });
-        done++; show();
+        results[i] = await humanizeChunk(parts[i], mode, strength, attempts, msg => { phase[i] = msg; show(); });
+        phase[i] = ""; done++; show();
       }
     }
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, parts.length) }, worker));

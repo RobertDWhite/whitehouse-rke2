@@ -1,0 +1,90 @@
+# AI-text detector (detector/app.py): fakespot + desklib + vanguard
+# classifiers on one time-sliced 5090 slice. Weights are baked into the image
+# (node-50 has no persistent storage).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: humanizer-detector
+  namespace: humanizer
+  labels:
+    app: humanizer-detector
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: humanizer-detector
+  template:
+    metadata:
+      labels:
+        app: humanizer-detector
+    spec:
+      runtimeClassName: nvidia
+      nodeSelector:
+        kubernetes.io/hostname: rke2-node-50
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: gpu
+          effect: NoSchedule
+        - key: dedicated
+          operator: Equal
+          value: gpu
+          effect: PreferNoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: detector
+          image: registry.internal.white.fm/humanizer-detector
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: HOME
+              value: /tmp
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests: {cpu: 250m, memory: 3Gi}
+            limits: {cpu: "4", memory: 8Gi, nvidia.com/gpu: "1"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: humanizer-detector
+  namespace: humanizer
+spec:
+  selector:
+    app: humanizer-detector
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
