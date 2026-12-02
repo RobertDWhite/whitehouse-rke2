@@ -39,8 +39,17 @@ const escHtml = (t) => String(t === undefined || t === null ? '' : t)
 // (GET) that performs the action only when its button is pressed (POST), so
 // link previews cannot trigger anything. Also posts to ntfy when
 // NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.
+const ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };
 const notify = async (room, message) => {
   const actions = message.actions || [];
+  // Decisions go to the Actions room: anything with a signed action link
+  // (action 'http'; plain 'view' links don't count) and the result of acting
+  // on one (outcome: true). The title says which topic room it belongs to.
+  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.
+  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {
+    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };
+    room = 'ACTIONS';
+  }
   const links = [...actions.map((a) => ({ label: a.label, url: a.url })),
     ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];
   const url = env(`MATRIX_WEBHOOK_${room}`);

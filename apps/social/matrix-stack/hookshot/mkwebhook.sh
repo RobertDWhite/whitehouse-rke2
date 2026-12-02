@@ -36,8 +36,8 @@ export MKW_AS="${4:-@robert:white.fm}"
 
 # Sanity-check the room id shape — refuse anything that doesn't look like one
 # so a typo or shell injection attempt fails fast.
-if [[ ! "$MKW_ROOM" =~ ^![A-Za-z0-9]+:[A-Za-z0-9.-]+$ ]]; then
-  echo "error: room_id must look like '!opaque:server.tld'" >&2
+if [[ ! "$MKW_ROOM" =~ ^![A-Za-z0-9_-]+(:[A-Za-z0-9.-]+)?$ ]]; then
+  echo "error: room_id must look like '!opaque:server.tld' (or '!opaque' for room v12+)" >&2
   exit 65
 fi
 if [[ ! "$MKW_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then

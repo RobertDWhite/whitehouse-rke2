@@ -16,7 +16,7 @@ if (q.a === 'retry') {
     const msg = res.removed
       ? 'Removed from the AMC exclude list; FileBot retries it on its next pass (within 5 minutes).'
       : 'It was not on the exclude list; FileBot will pick it up on its next pass if it is still in the input folder.';
-    await notify('MEDIA', { title: `Retrying ${path.split('/').pop()}`.slice(0, 200), priority: 2, tags: ['repeat'], message: msg });
+    await notify('MEDIA', { outcome: true, title: `Retrying ${path.split('/').pop()}`.slice(0, 200), priority: 2, tags: ['repeat'], message: msg });
     return reply(200, msg);
   } catch (error) {
     return reply(502, `Retry failed: ${errText(error)}`);
@@ -26,7 +26,7 @@ if (q.a === 'write') {
   try {
     const job = await mcpCall('clean_start', { path, dry_run: false });
     const msg = `Clean audio queued (job ${job.job_id}). Clean-audio posts to the Matrix Media room when it is written.`;
-    await notify('MEDIA', { title: `Writing clean audio: ${titleOf(path)}`, priority: 2, tags: ['mute'], message: msg });
+    await notify('MEDIA', { outcome: true, title: `Writing clean audio: ${titleOf(path)}`, priority: 2, tags: ['mute'], message: msg });
     return reply(200, msg);
   } catch (error) {
     return reply(502, `clean_start failed: ${errText(error)}`);
