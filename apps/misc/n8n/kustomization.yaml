@@ -20,6 +20,11 @@ generators:
 configMapGenerator:
   - name: n8n-workflows
     namespace: n8n
+    # The workflow JSON exceeds the 256 KiB last-applied annotation that
+    # client-side apply writes, so this ConfigMap is applied server-side.
+    options:
+      annotations:
+        argocd.argoproj.io/sync-options: ServerSideApply=true
     files:
       - workflows/secIpsTriage0001.json
       - workflows/mediaFilebotEvt1.json
