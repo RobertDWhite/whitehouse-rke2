@@ -30,7 +30,7 @@ data:
   # Code nodes read workflow inputs from $env (n8n-workflow-env Secret) and use
   # crypto for signed action links and https for the pinned UniFi connection.
   N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
-  NODE_FUNCTION_ALLOW_BUILTIN: crypto,https
+  NODE_FUNCTION_ALLOW_BUILTIN: crypto,https,dns
 
   # Shared workflow settings
   PUBLIC_BASE_URL: https://n8n.internal.white.fm
@@ -72,3 +72,25 @@ data:
   CLEAN_AUDIO_ON_IMPORT: movies
   CLEAN_AUDIO_POLL_MINUTES: "3"
   CLEAN_AUDIO_MAX_POLLS: "80"
+
+  # ---- Ops: recovery desk (opsRecovery00001) ----
+  # Namespaces where a signed link may restart a Deployment/StatefulSet. Must
+  # match the n8n-restarter RoleBindings in 70-rbac.yaml.
+  RECOVERY_RESTART_NAMESPACES: media,technitium,intelowl,face-recognition,matrix,tautulli,misp,yeti
+  OPS_CRASHLOOP_MINUTES: "30"
+  OPS_RENOTIFY_HOURS: "12"
+  OPS_INTELOWL_STUCK_HOURS: "2"
+  DNS_PROBE_ZONE: internal.white.fm
+  DNS_MIN_SERVING: "2"
+  TECHNITIUM_URL: https://technitium.internal.white.fm
+
+  # ---- Home: faces (homeFaces0000001) and device health (homeHealth000001) ----
+  DOUBLE_TAKE_URL: http://double-take.face-recognition.svc.cluster.local:3000
+  FACE_COOLDOWN_MINUTES: "10"
+  FACE_AWAY_ALERT: "true"
+  HA_URL: https://homeassistant.internal.white.fm
+  HA_BATTERY_LOW_PERCENT: "20"
+
+  # ---- Media: arr imports and Tautulli (mediaArrEvents01) ----
+  TAUTULLI_URL: https://tautulli.internal.white.fm
+  TAUTULLI_PUBLIC_URL: https://tautulli.internal.white.fm

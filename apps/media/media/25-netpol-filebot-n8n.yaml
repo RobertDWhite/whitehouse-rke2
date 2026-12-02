@@ -32,3 +32,26 @@ spec:
       ports:
         - port: 5678
           protocol: TCP
+---
+# Radarr and Sonarr "On Import" webhooks to n8n (mediaArrEvents01).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-arr-n8n
+  namespace: media
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [radarr, sonarr]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: n8n
+          podSelector:
+            matchLabels:
+              app: n8n
+      ports:
+        - port: 5678
+          protocol: TCP

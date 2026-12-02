@@ -1,0 +1,146 @@
+{
+  "id": "mediaArrEvents01",
+  "name": "Media: new arrivals and weekly Plex summary",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "id": "75579b25-334b-5a81-9dff-8cacc9af7020",
+      "name": "Radarr / Sonarr import",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "media/arr",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "f46bdab5-b464-5013-99c8-b97edfe8e8f4"
+    },
+    {
+      "id": "5caa7c97-6235-5369-b3d0-27b659a6b733",
+      "name": "Handle import",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// Radarr / Sonarr \"On Import\" webhook (Basic auth n8n:INBOUND_TOKEN_ARR).\n// Movies notify at once; episodes are queued and sent per series by the\n// flush schedule, so a season pack is one message.\nconst auth = ($json.headers || {}).authorization || '';\nconst expected = `Basic ${Buffer.from(`n8n:${env('INBOUND_TOKEN_ARR')}`).toString('base64')}`;\nif (!env('INBOUND_TOKEN_ARR') || !safeEqual(auth, expected)) return [{ json: { rejected: 'auth' } }];\nconst b = $json.body || {};\nconst state = $getWorkflowStaticData('global');\nstate.pending = state.pending || {};\nconst quality = (f) => (f && f.quality) || '';\nif (b.eventType === 'Test') {\n  await notify('MEDIA', { title: `${b.instanceName || 'Arr'} webhook test`, message: 'n8n received the test event.' });\n  return [{ json: { test: true } }];\n}\nif (b.eventType !== 'Download') return [{ json: { ignored: b.eventType } }];\nif (b.movie) {\n  const m = b.movie;\n  await notify('MEDIA', {\n    title: `${b.isUpgrade ? 'Upgraded' : 'Now available'}: ${m.title}${m.year ? ` (${m.year})` : ''}`,\n    message: [quality(b.movieFile), b.downloadClient ? `via ${b.downloadClient}` : ''].filter(Boolean).join(' · '),\n  });\n  return [{ json: { movie: m.title } }];\n}\nif (b.series) {\n  const key = String(b.series.id || b.series.title);\n  const entry = state.pending[key] || { title: b.series.title, year: b.series.year, eps: [], upgrade: false, at: Date.now() };\n  for (const e of b.episodes || []) {\n    entry.eps.push({ s: e.seasonNumber, e: e.episodeNumber, t: e.title, q: quality(b.episodeFile) });\n  }\n  entry.upgrade = entry.upgrade || Boolean(b.isUpgrade);\n  entry.at = Date.now();\n  state.pending[key] = entry;\n  return [{ json: { queued: entry.eps.length } }];\n}\nreturn [{ json: { ignored: 'unknown payload' } }];\n"
+      }
+    },
+    {
+      "id": "d1ad7d28-cd4d-5412-825a-e32227489bed",
+      "name": "Every 2 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/2 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "5f9f8bff-005f-5aa2-ba1b-c52a2213ae3a",
+      "name": "Send grouped episodes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// Every 2 min: send queued episode imports that have been quiet for 90 s.\nconst state = $getWorkflowStaticData('global');\nstate.pending = state.pending || {};\nconst pad = (n) => String(n).padStart(2, '0');\nlet sent = 0;\nfor (const [key, entry] of Object.entries(state.pending)) {\n  if (Date.now() - entry.at < 90000) continue;\n  delete state.pending[key];\n  const eps = entry.eps.sort((a, b) => a.s - b.s || a.e - b.e);\n  const list = eps.length <= 6\n    ? eps.map((e) => `S${pad(e.s)}E${pad(e.e)}${e.t ? ` ${e.t}` : ''}`).join('\\n')\n    : `${eps.length} episodes: S${pad(eps[0].s)}E${pad(eps[0].e)} to S${pad(eps[eps.length - 1].s)}E${pad(eps[eps.length - 1].e)}`;\n  await notify('MEDIA', {\n    title: `${entry.upgrade ? 'Upgraded' : 'Now available'}: ${entry.title}`,\n    message: [list, eps[0] && eps[0].q].filter(Boolean).join('\\n'),\n  });\n  sent += 1;\n}\nreturn [{ json: { sent } }];\n"
+      }
+    },
+    {
+      "id": "c2fec8e6-9f3f-56c5-83ef-e4ba8b98fa81",
+      "name": "Sunday 18:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        400
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 18 * * 0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d7ba9f17-e836-57c1-9472-a77036629478",
+      "name": "Plex weekly summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        400
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// Weekly Plex summary from Tautulli (last 7 days).\nconst api = (cmd, extra) => helpers.httpRequest({\n  method: 'GET', json: true, timeout: 20000,\n  url: `${env('TAUTULLI_URL')}/api/v2?apikey=${encodeURIComponent(env('TAUTULLI_KEY'))}&cmd=${cmd}${extra || ''}`,\n});\nconst stats = ((await api('get_home_stats', '&time_range=7&stats_count=5&stats_type=plays')).response || {}).data || [];\nconst pick = (id) => (stats.find((s) => s.stat_id === id) || {}).rows || [];\nconst lines = [];\nconst movies = pick('top_movies');\nconst tv = pick('top_tv');\nconst users = pick('top_users');\nconst plays = (((await api('get_plays_by_date', '&time_range=7')).response || {}).data || {}).series || [];\nconst total = plays.reduce((sum, s) => sum + (s.data || []).reduce((a, b) => a + (b || 0), 0), 0);\nlines.push(`${total} plays in the last 7 days.`);\nif (movies.length) lines.push('', 'Top movies:', ...movies.map((r) => `• ${r.title}${r.year ? ` (${r.year})` : ''}: ${r.total_plays}`));\nif (tv.length) lines.push('', 'Top shows:', ...tv.map((r) => `• ${r.grandparent_title || r.title}: ${r.total_plays}`));\nif (users.length) lines.push('', 'Most active:', ...users.map((r) => `• ${r.friendly_name || r.user}: ${r.total_plays}`));\nawait notify('MEDIA', { title: 'Plex this week', message: lines.join('\\n').slice(0, 3800), click: env('TAUTULLI_PUBLIC_URL') || undefined });\nreturn [{ json: { total } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Radarr / Sonarr import": {
+      "main": [
+        [
+          {
+            "node": "Handle import",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 2 minutes": {
+      "main": [
+        [
+          {
+            "node": "Send grouped episodes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sunday 18:00": {
+      "main": [
+        [
+          {
+            "node": "Plex weekly summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "description": "Radarr/Sonarr import webhooks -> 'Now available' in the Media room (episodes grouped per series); Sunday 18:00 Tautulli summary."
+  }
+}

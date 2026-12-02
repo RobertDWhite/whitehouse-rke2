@@ -25,6 +25,9 @@ spec:
       labels:
         app: n8n
     spec:
+      serviceAccountName: n8n
+      # The API token comes from the n8n-k8s-token Secret as env (K8S_TOKEN),
+      # because Code nodes cannot read files.
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -86,6 +89,11 @@ spec:
               valueFrom: {secretKeyRef: {name: n8n-core, key: N8N_INSTANCE_OWNER_EMAIL}}
             - name: N8N_INSTANCE_OWNER_PASSWORD_HASH
               valueFrom: {secretKeyRef: {name: n8n-core, key: N8N_INSTANCE_OWNER_PASSWORD_HASH}}
+            # Kubernetes API for the ops workflow (RBAC in 70-rbac.yaml).
+            - name: K8S_TOKEN
+              valueFrom: {secretKeyRef: {name: n8n-k8s-token, key: token}}
+            - name: K8S_CA
+              valueFrom: {secretKeyRef: {name: n8n-k8s-token, key: ca.crt}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
