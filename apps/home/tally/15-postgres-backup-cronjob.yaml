@@ -4,10 +4,11 @@ metadata:
   name: tally-postgres-dump
   namespace: tally
 spec:
-  # Every 6 hours, pg_dump to the Synology (Personal/Tally/db-backups):
-  # 30 days of dumps, each checked with pg_restore --list before the old ones
-  # are pruned. Independent of Longhorn and Velero, so a cluster-wide storage
-  # loss still leaves a restorable copy on the NAS.
+  # Every 6 hours: pg_dump, verify it reads back (pg_restore --list), then
+  # encrypt it with age to the Synology (Personal/Tally/db-backups) and keep 30
+  # days. The NAS only ever sees ciphertext; the identity that decrypts it is
+  # the tally-backup-identity secret (not mounted here) plus a copy in
+  # 1Password. Independent of Longhorn and Velero.
   schedule: "17 */6 * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
@@ -23,6 +24,7 @@ spec:
             app: tally-postgres-backup
         spec:
           restartPolicy: OnFailure
+          automountServiceAccountToken: false
           affinity:
             nodeAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:
@@ -36,51 +38,77 @@ spec:
                         values: [amd64]
           securityContext:
             runAsNonRoot: true
-            runAsUser: 1001
-            runAsGroup: 1001
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
             seccompProfile:
               type: RuntimeDefault
-          containers:
-            - name: pg-dump
+          initContainers:
+            # Plaintext only ever lives in this memory-backed scratch volume.
+            - name: dump
               image: postgres
               command: [sh, -ec]
               args:
                 - |
                   umask 077
-                  dir=/backups
-                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-                  out="$dir/tally-${stamp}.dump"
                   pg_dump --format=custom --no-owner --no-privileges \
                     --host=tally-postgres --port=5432 --username=postgres --dbname=tally \
-                    --file="$out.partial"
-                  # Refuse to keep (or prune for) a dump that can't be read back.
-                  pg_restore --list "$out.partial" > /dev/null
-                  mv "$out.partial" "$out"
-                  n=$(pg_restore --list "$out" | grep -c 'TABLE DATA' || true)
-                  echo "wrote $out ($(wc -c < "$out") bytes, $n tables)"
-                  find "$dir" -type f -name 'tally-*.dump' -mtime +30 -delete
-                  find "$dir" -type f -name '*.partial' -mmin +120 -delete
-                  ls -1t "$dir" | head -n 3
+                    --file=/work/tally.dump
+                  n=$(pg_restore --list /work/tally.dump | grep -c 'TABLE DATA')
+                  [ "$n" -ge 10 ] || { echo "dump has only $n tables; refusing"; exit 1; }
+                  echo "dump ok: $(wc -c < /work/tally.dump) bytes, $n tables"
               env:
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef: {name: tally-env, key: POSTGRES_PASSWORD}
               volumeMounts:
-                # subPath, not the share root: the Personal share's root ACL
-                # denies traversal to uid 1001; the kubelet resolves subPath
-                # as root. Tally/db-backups was created on the NAS (mode 777,
-                # no ACL), same as Riffado/db-backups.
-                - name: nas
-                  mountPath: /backups
-                  subPath: Tally/db-backups
+                - name: work
+                  mountPath: /work
               resources:
                 requests: {cpu: 50m, memory: 64Mi}
                 limits: {memory: 512Mi}
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          containers:
+            - name: seal
+              image: registry.internal.white.fm/tally
+              args: [backup-seal]
+              env:
+                - name: BACKUP_IN
+                  value: /work/tally.dump
+                - name: BACKUP_DIR
+                  value: /backups
+                - name: BACKUP_KEEP_DAYS
+                  value: "30"
+                # Public half only; it can encrypt, not decrypt.
+                - name: BACKUP_RECIPIENT
+                  value: age1jcyhtvjcnfur4qv3uga288f5qn678s5a9exfnq8sg3napchgs4yqd5rf89
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                  readOnly: true
+                # subPath, not the share root: the Personal share's root ACL
+                # denies traversal to non-admin uids; the kubelet resolves
+                # subPath as root. Tally/db-backups is mode 777 without ACL.
+                - name: nas
+                  mountPath: /backups
+                  subPath: Tally/db-backups
+              resources:
+                requests: {cpu: 20m, memory: 32Mi}
+                limits: {memory: 128Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities:
                   drop: [ALL]
           volumes:
+            - name: work
+              emptyDir:
+                medium: Memory
+                sizeLimit: 256Mi
             - name: nas
               persistentVolumeClaim:
                 claimName: tally-nas
