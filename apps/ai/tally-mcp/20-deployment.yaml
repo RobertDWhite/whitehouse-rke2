@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tally-mcp
+  namespace: tally-mcp
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tally-mcp
+  template:
+    metadata:
+      labels:
+        app: tally-mcp
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tally-mcp
+          image: registry.internal.white.fm/tally-mcp
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            # Tally's internal API (through the gateway, which Tally's
+            # NetworkPolicy already admits).
+            - name: TALLY_URL
+              value: https://tally.internal.white.fm
+            - name: TALLY_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: tally-mcp-env
+                  key: TALLY_API_TOKEN
+            - name: MCP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: tally-mcp-env
+                  key: MCP_TOKEN
+            # "true" refuses every write tool.
+            - name: TALLY_READ_ONLY
+              value: "false"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
