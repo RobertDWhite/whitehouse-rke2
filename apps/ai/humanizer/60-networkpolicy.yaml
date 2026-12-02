@@ -27,3 +27,24 @@ spec:
       ports:
         - port: 8080
           protocol: TCP
+---
+# Only the humanizer nginx reaches the detector.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-detector-from-humanizer
+  namespace: humanizer
+spec:
+  podSelector:
+    matchLabels:
+      app: humanizer-detector
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: humanizer
+      ports:
+        - port: 8000
+          protocol: TCP
