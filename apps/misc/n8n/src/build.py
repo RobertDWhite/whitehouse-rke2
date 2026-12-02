@@ -251,3 +251,16 @@ arr.chain(arr.webhook("Radarr / Sonarr import", [0, 0], "media/arr"), arr.code("
 arr.chain(arr.schedule("Every 2 minutes", [0, 200], "*/2 * * * *"), arr.code("Send grouped episodes", [260, 200], "arr_flush"))
 arr.chain(arr.schedule("Sunday 18:00", [0, 400], "0 18 * * 0"), arr.code("Plex weekly summary", [260, 400], "tautulli_weekly"))
 arr.dump()
+
+# ---------------------------------------------------------------- deliveries
+dl = Workflow("homeDeliveries01", "Home: deliveries",
+              "Every 10 minutes: Home Assistant Mail and Packages sensors -> out for delivery / delivered / "
+              "exception / USPS mail count in the delivery room.")
+dl.chain(dl.schedule("Every 10 minutes", [0, 0], "*/10 * * * *"), dl.code("Check deliveries", [260, 0], "delivery_poll"))
+dl.dump()
+
+# ---------------------------------------------------------------- qbittorrent
+qb = Workflow("mediaQbitStall01", "Media: stalled torrents",
+              "Every 15 minutes: NAS qBittorrent torrents stalled or errored for QBIT_STALL_HOURS -> Media room.")
+qb.chain(qb.schedule("Every 15 minutes", [0, 0], "*/15 * * * *"), qb.code("Check torrents", [260, 0], "qbit_stalled"))
+qb.dump()
