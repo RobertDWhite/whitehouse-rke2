@@ -5,6 +5,10 @@ metadata:
   namespace: registry
 spec:
   replicas: 1
+  # RWO volume: a rolling update deadlocks (the new pod can't attach while the
+  # old one holds the volume, and the old one won't go until the new is ready).
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: registry
