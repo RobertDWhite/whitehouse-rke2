@@ -48,6 +48,12 @@ spec:
           env:
             - name: HOME
               value: /tmp
+            # PyTorch keeps the peak activation cache after a request. At
+            # batch 16 that is ~2.6 GiB, which leaves the 5090 under the 24 GiB
+            # nemotron-transcribe (riffado) needs to start vLLM. Batch 4 keeps
+            # it at ~0.7 GiB.
+            - name: BATCH
+              value: "4"
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
