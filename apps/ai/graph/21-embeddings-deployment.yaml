@@ -46,6 +46,11 @@ spec:
             - {name: MODEL_REVISION, value: 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3}
             - {name: HF_HOME, value: /data}
             - {name: HUGGINGFACE_HUB_CACHE, value: /data/hub}
+            # Match the 4-CPU limit. Without this the CPU backend starts a thread per
+            # host core (56 on rke2-node-14) and CFS throttling stretches the model
+            # warm-up past the 15-minute startup probe.
+            - {name: RAYON_NUM_THREADS, value: "4"}
+            - {name: OMP_NUM_THREADS, value: "4"}
           ports:
             - {name: http, containerPort: 8080}
           startupProbe:
