@@ -1,0 +1,60 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: linkerd-control-plane
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://helm.linkerd.io/edge
+    chart: linkerd-control-plane
+    targetRevision: 2026.11.3
+    helm:
+      values: |
+        # Mesh mTLS uses TLS 1.3 with hybrid ML-KEM-768 + X25519 key exchange
+        # (post-quantum) by default.
+        cniEnabled: true
+        identityTrustAnchorsPEM: |
+          -----BEGIN CERTIFICATE-----
+          MIIBkjCCATegAwIBAgIUGk3aJ7rlSn6xEAE9T3kf+OmUhgcwCgYIKoZIzj0EAwIw
+          JTEjMCEGA1UEAwwacm9vdC5saW5rZXJkLmNsdXN0ZXIubG9jYWwwHhcNMjYxMjAz
+          MTk1OTU0WhcNMzYxMTMwMTk1OTU0WjAlMSMwIQYDVQQDDBpyb290LmxpbmtlcmQu
+          Y2x1c3Rlci5sb2NhbDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABGJbGOngL51U
+          Mf2a3fc0weeKuFz8rf5+Uog8K1L1bkl4MdPDDXvZHjmlD7aMX+TFNVjj82cEfg2M
+          3LGpJGXon2SjRTBDMB0GA1UdDgQWBBSmSM5e5DbC7aFESfWLM7NlsWi1yDASBgNV
+          HRMBAf8ECDAGAQH/AgEBMA4GA1UdDwEB/wQEAwIBBjAKBggqhkjOPQQDAgNJADBG
+          AiEA3QEKof/5sEoBG4br5RQOhPdqs4LN5tpNUTYgaB9vEJ4CIQC8ubpgNbjGyvNc
+          lgmKRKJi00wr0bjGrT7uCoH0C/4KaA==
+          -----END CERTIFICATE-----
+        identity:
+          issuer:
+            # cert-manager owns the issuer secret (platform/networking/linkerd-identity).
+            scheme: kubernetes.io/tls
+        controllerReplicas: 2
+        enablePodAntiAffinity: true
+        enablePodDisruptionBudget: true
+        # Fail open: if the injector is down, pods start unmeshed instead of
+        # failing to schedule.
+        webhookFailurePolicy: Ignore
+        proxy:
+          # Defaults plus server-speaks-first protocols seen in this cluster
+          # (SSH, IMAP, POP3, FTP) so protocol detection never stalls them.
+          opaquePorts: "21,22,25,110,143,587,2222,3306,4444,5432,6379,9300,11211"
+          resources:
+            cpu:
+              request: 10m
+            memory:
+              request: 24Mi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: linkerd
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

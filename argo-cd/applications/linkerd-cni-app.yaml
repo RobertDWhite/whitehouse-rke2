@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: linkerd-cni
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://helm.linkerd.io/edge
+    chart: linkerd2-cni
+    targetRevision: 2026.11.3
+    helm:
+      values: |
+        # Chains into RKE2 canal (/etc/cni/net.d/10-canal.conflist), so meshed
+        # pods need no NET_ADMIN proxy-init container. Tolerates every taint
+        # (chart default) so it runs on all nodes, including dedicated ones.
+        destCNINetDir: /etc/cni/net.d
+        destCNIBinDir: /opt/cni/bin
+        priorityClassName: system-node-critical
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: linkerd-cni
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
