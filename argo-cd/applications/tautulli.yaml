@@ -57,6 +57,16 @@ spec:
                       containerPort: 8181
                       protocol: TCP
                   probes:
+                    # Database checks on start can take minutes on a busy disk;
+                    # without this the 30s liveness window kills it in a loop.
+                    startup:
+                      enabled: true
+                      custom: true
+                      spec:
+                        tcpSocket:
+                          port: 8181
+                        periodSeconds: 10
+                        failureThreshold: 60
                     liveness:
                       enabled: true
                       port: http
