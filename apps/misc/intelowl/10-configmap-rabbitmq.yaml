@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: intelowl-rabbitmq-config
+data:
+  # Celery declares its "broadcast" fanout queue as transient and
+  # non-exclusive. RabbitMQ 4 refuses that by default, and the worker then
+  # restarts its consumer in a loop without ever taking a task.
+  90-intelowl.conf: |
+    deprecated_features.permit.transient_nonexcl_queues = true
