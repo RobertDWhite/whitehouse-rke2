@@ -51,9 +51,10 @@ spec:
         - port: 5432
           protocol: TCP
 ---
-# Egress lockdown. The API may reach DNS, its database, the local model that
-# categorizes Amazon orders (qwen-flash) and the public internet on 443
-# (Plaid, SimpleFIN, Amazon, quotes) - nothing else in the cluster or LAN.
+# Egress lockdown. The API may reach DNS, its database, the local models
+# (qwen-flash; the Ollama router for the money assistant) and the public
+# internet on 443 (Plaid, SimpleFIN, Amazon, quotes) - nothing else in the
+# cluster or LAN.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -91,6 +92,15 @@ spec:
               app: qwen-flash
       ports:
         - {protocol: TCP, port: 8000}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ai-stack
+          podSelector:
+            matchLabels:
+              app: ollama-router
+      ports:
+        - {protocol: TCP, port: 11434}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
