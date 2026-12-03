@@ -13,7 +13,9 @@ if (!env('YETI_API_KEY')) {
     const res = await helpers.httpRequest({
       method: 'POST', url: `${env('YETI_URL')}/api/v2/observables/search`, json: true, timeout: 15000,
       headers: { Authorization: `Bearer ${auth.access_token}` },
-      body: { query: { value: ip }, count: 10, page: 0 },
+      // in__value is an exact match on the search view. A plain "value" is a
+      // LIKE '%ip%' over every observable and takes minutes on ~650k IPs.
+      body: { query: { in__value: [ip] }, count: 10, page: 0 },
     });
     const found = res.observables || [];
     const tags = new Set();

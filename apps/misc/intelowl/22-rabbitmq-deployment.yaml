@@ -32,9 +32,17 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 20
             timeoutSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/rabbitmq/conf.d/90-intelowl.conf
+              subPath: 90-intelowl.conf
           resources:
             requests:
               cpu: 100m
               memory: 256Mi
             limits:
               memory: 512Mi
+      volumes:
+        - name: config
+          configMap:
+            name: intelowl-rabbitmq-config
