@@ -1,0 +1,125 @@
+# Real TCP probes under Linkerd.
+#
+# In a meshed pod the kubelet's tcpSocket probe connects to the Linkerd proxy,
+# which accepts every connection, so startup/readiness/liveness probes pass
+# even when the app is not listening: pods turn Ready before the app is up and
+# hung apps are never restarted. For pods in namespaces labelled
+# linkerd.white.fm/meshed=true this rewrites each tcpSocket probe into an exec
+# probe that opens the same TCP connection to 127.0.0.1 (loopback is never
+# redirected to the proxy). A static busybox is copied in by an init container,
+# so distroless images work too. Probe timing fields are kept.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: linkerd-tcp-probes
+spec:
+  # A failed evaluation leaves the pod unchanged rather than blocking it.
+  failurePolicy: Ignore
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: has-tcp-probe
+      expression: >-
+        object.spec.containers.exists(c,
+          (has(c.startupProbe) && has(c.startupProbe.tcpSocket)) ||
+          (has(c.readinessProbe) && has(c.readinessProbe.tcpSocket)) ||
+          (has(c.livenessProbe) && has(c.livenessProbe.tcpSocket)))
+    - name: not-opted-out
+      expression: >-
+        !(has(object.metadata.annotations) &&
+          object.metadata.annotations.exists(k, k == 'linkerd.io/inject') &&
+          object.metadata.annotations['linkerd.io/inject'] == 'disabled')
+    - name: not-host-network
+      expression: "!(has(object.spec.hostNetwork) && object.spec.hostNetwork)"
+  variables:
+    # indexes of containers that have at least one tcpSocket probe
+    - name: probed
+      expression: >-
+        object.spec.containers.map(c, object.spec.containers.indexOf(c)).filter(i,
+          (has(object.spec.containers[i].startupProbe) && has(object.spec.containers[i].startupProbe.tcpSocket)) ||
+          (has(object.spec.containers[i].readinessProbe) && has(object.spec.containers[i].readinessProbe.tcpSocket)) ||
+          (has(object.spec.containers[i].livenessProbe) && has(object.spec.containers[i].livenessProbe.tcpSocket)))
+    - name: volume
+      expression: >-
+        {"name": dyn("l5d-tcp-probe"), "emptyDir": dyn({"sizeLimit": "8Mi"})}
+    - name: mount
+      expression: >-
+        {"name": dyn("l5d-tcp-probe"), "mountPath": dyn("/l5d-tcp-probe"), "readOnly": dyn(true)}
+    - name: helper
+      expression: >-
+        {"name": dyn("l5d-tcp-probe"),
+         "image": dyn("busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478"),
+         "command": dyn(["cp", "/bin/busybox", "/l5d-tcp-probe/busybox"]),
+         "resources": dyn({"requests": {"cpu": "1m", "memory": "4Mi"}, "limits": {"memory": "16Mi"}}),
+         "securityContext": dyn({"allowPrivilegeEscalation": dyn(false), "readOnlyRootFilesystem": dyn(true),
+                                 "capabilities": dyn({"drop": ["ALL"]})}),
+         "volumeMounts": dyn([{"name": "l5d-tcp-probe", "mountPath": "/l5d-tcp-probe"}])}
+  mutations:
+    # One JSONPatch so the change is all-or-nothing: if any part fails to
+    # evaluate, the pod keeps its original probes.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          (has(object.spec.volumes)
+            ? [JSONPatch{op: "add", path: "/spec/volumes/-", value: variables.volume}]
+            : [JSONPatch{op: "add", path: "/spec/volumes", value: [variables.volume]}])
+          +
+          (has(object.spec.initContainers)
+            ? [JSONPatch{op: "add", path: "/spec/initContainers/-", value: variables.helper}]
+            : [JSONPatch{op: "add", path: "/spec/initContainers", value: [variables.helper]}])
+          +
+          variables.probed.map(i, has(object.spec.containers[i].volumeMounts)
+            ? JSONPatch{op: "add", path: "/spec/containers/" + string(i) + "/volumeMounts/-", value: variables.mount}
+            : JSONPatch{op: "add", path: "/spec/containers/" + string(i) + "/volumeMounts", value: [variables.mount]})
+          +
+          variables.probed.filter(i,
+              has(object.spec.containers[i].startupProbe) &&
+              has(object.spec.containers[i].startupProbe.tcpSocket)
+            ).map(i, [
+              JSONPatch{op: "remove", path: "/spec/containers/" + string(i) + "/startupProbe/tcpSocket"},
+              JSONPatch{op: "add", path: "/spec/containers/" + string(i) + "/startupProbe/exec",
+                value: {"command": ["/l5d-tcp-probe/busybox", "nc", "-z", "-w", "2", "127.0.0.1",
+                  string(type(object.spec.containers[i].startupProbe.tcpSocket.port) == int
+                    ? object.spec.containers[i].startupProbe.tcpSocket.port
+                    : object.spec.containers[i].ports.filter(p, has(p.name) && p.name == object.spec.containers[i].startupProbe.tcpSocket.port)[0].containerPort)]}}
+            ]).flatten()
+          +
+          variables.probed.filter(i,
+              has(object.spec.containers[i].readinessProbe) &&
+              has(object.spec.containers[i].readinessProbe.tcpSocket)
+            ).map(i, [
+              JSONPatch{op: "remove", path: "/spec/containers/" + string(i) + "/readinessProbe/tcpSocket"},
+              JSONPatch{op: "add", path: "/spec/containers/" + string(i) + "/readinessProbe/exec",
+                value: {"command": ["/l5d-tcp-probe/busybox", "nc", "-z", "-w", "2", "127.0.0.1",
+                  string(type(object.spec.containers[i].readinessProbe.tcpSocket.port) == int
+                    ? object.spec.containers[i].readinessProbe.tcpSocket.port
+                    : object.spec.containers[i].ports.filter(p, has(p.name) && p.name == object.spec.containers[i].readinessProbe.tcpSocket.port)[0].containerPort)]}}
+            ]).flatten()
+          +
+          variables.probed.filter(i,
+              has(object.spec.containers[i].livenessProbe) &&
+              has(object.spec.containers[i].livenessProbe.tcpSocket)
+            ).map(i, [
+              JSONPatch{op: "remove", path: "/spec/containers/" + string(i) + "/livenessProbe/tcpSocket"},
+              JSONPatch{op: "add", path: "/spec/containers/" + string(i) + "/livenessProbe/exec",
+                value: {"command": ["/l5d-tcp-probe/busybox", "nc", "-z", "-w", "2", "127.0.0.1",
+                  string(type(object.spec.containers[i].livenessProbe.tcpSocket.port) == int
+                    ? object.spec.containers[i].livenessProbe.tcpSocket.port
+                    : object.spec.containers[i].ports.filter(p, has(p.name) && p.name == object.spec.containers[i].livenessProbe.tcpSocket.port)[0].containerPort)]}}
+            ]).flatten()
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: linkerd-tcp-probes
+spec:
+  policyName: linkerd-tcp-probes
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        linkerd.white.fm/meshed: "true"
