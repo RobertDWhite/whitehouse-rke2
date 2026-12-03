@@ -42,8 +42,11 @@ Personal finance backend (Copilot Money replacement) for the Tally iOS app.
 
 ### Restore from a NAS dump
 
-Dumps are age-encrypted. The identity is in the `tally-backup-identity` secret
-(and 1Password). Decrypt on a workstation with `age -d -i identity.txt
+Dumps are age-encrypted to a post-quantum recipient (ML-KEM-768 + X25519
+hybrid, `age1pq1...`; `backup-seal` refuses X25519-only keys). The identity is
+in the `tally-backup-identity` secret; keep a copy in 1Password RKE2 as
+"tally backup identity".
+Use age 1.3 or newer. Decrypt on a workstation with `age -d -i identity.txt
 tally-<stamp>.dump.age > tally.dump`, or in-cluster:
 
 ```sh
