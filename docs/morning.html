@@ -57,7 +57,7 @@
 <body>
   <div>
     <h1>Media daily</h1>
-    <p class="sub">Friday · 27 November 2026 · Checked through 09:04 EST</p>
+    <p class="sub">Thursday · 3 December 2026 · Checked through 09:06 EST</p>
 
     <div class="grid">
       <div class="card span2">
@@ -67,23 +67,23 @@
           <tbody>
             <tr>
               <td>1. Tautulli activity</td>
-              <td class="ok">Healthy</td>
-              <td>Tautulli and Plex reported the same active stream. Tautulli showed one transcode. No repair was needed.</td>
+              <td class="ok">Responding, idle</td>
+              <td>Tautulli identified the correct Plex server. Both reported zero active streams on both checks. No repair was made, and tracking was not tested during playback.</td>
             </tr>
             <tr>
               <td>2. Plex library refresh</td>
-              <td class="warn">7 of 10 complete</td>
-              <td>Plex accepted all ten scans after storage checks passed. Seven finished; Videos was scanning, and completion was not yet confirmed for “TV Shows” or “Bible, Religious.” Photos was not scanned.</td>
+              <td class="warn">8 of 10 complete</td>
+              <td>Plex accepted all ten scans after storage checks passed. Eight had a newer <code>scannedAt</code> timestamp and were no longer refreshing. Videos was still scanning, and the White Home Videos scan was unconfirmed. Photos was excluded.</td>
             </tr>
             <tr>
               <td>3. Radarr queue</td>
               <td class="bad">Blocked</td>
-              <td>The queue was empty. No movie search was submitted because the only enabled download client, qBittorrent, was unavailable.</td>
+              <td>The queue stayed empty. No movie search was submitted: qBittorrent, the only enabled download client, was unreachable.</td>
             </tr>
             <tr>
               <td>4. Sonarr queue</td>
               <td class="bad">Blocked</td>
-              <td>The queue was empty. No series search was submitted because the only enabled download client, qBittorrent, was unavailable.</td>
+              <td>Sonarr initially showed 332 entries and later showed zero while reporting a download-client error. That does not confirm the entries completed. No series search was submitted.</td>
             </tr>
             <tr>
               <td>5. T3 queue</td>
@@ -92,8 +92,8 @@
             </tr>
             <tr>
               <td>6. Retry</td>
-              <td class="bad">Still blocked</td>
-              <td>TV Shows storage passed on retry. The qBittorrent route still returned HTTP 503 to both download apps, and both direct connection attempts to the Synology endpoint failed. No scan requests were duplicated.</td>
+              <td class="bad">Downloader still blocked</td>
+              <td>Both apps reported a connection failure on retry. Unauthenticated HTTPS probes returned HTTP 403 from both app pods; direct probes to the Synology backend port timed out. No accepted scan was retriggered.</td>
             </tr>
           </tbody>
         </table>
@@ -105,15 +105,15 @@
           <div class="bar-row"><div class="bar-label">Radarr</div><div class="bar-track"></div><div class="bar-val">0</div></div>
           <div class="bar-row"><div class="bar-label">Sonarr</div><div class="bar-track"></div><div class="bar-val">0</div></div>
           <div class="bar-row"><div class="bar-label">T3 queue</div><div class="bar-track"></div><div class="bar-val">0</div></div>
-          <div class="bar-row"><div class="bar-label">Streams</div><div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--chart-6)"></div></div><div class="bar-val">1</div></div>
+          <div class="bar-row"><div class="bar-label">Streams</div><div class="bar-track"></div><div class="bar-val">0</div></div>
         </div>
       </div>
 
       <div class="card">
         <h2>Still open</h2>
         <ul>
-          <li class="warn">The Synology qBittorrent endpoint was unreachable on both November 26 and 27. Restore it before retrying the download searches.</li>
-          <li>The Synology Media mount reported 22 T free (83% used). No new import into Plex was verified.</li>
+          <li class="warn">Synology management responded from a separate cluster node, but the qBittorrent Web UI timed out there. Check the qBittorrent container, VPN, and Web UI port before retrying searches. No NAS or VPN settings were changed.</li>
+          <li>One Plex scan was active and one remained unconfirmed. No new media import into Plex was verified.</li>
         </ul>
       </div>
     </div>
