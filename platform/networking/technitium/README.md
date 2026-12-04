@@ -186,6 +186,9 @@ To drop back to upstream, delete the `newName`/`digest` lines from the
 | DNS-over-QUIC | `quic://dns.internal.white.fm:853` (UDP) |
 | DNS-over-HTTPS | `https://dns.internal.white.fm/dns-query` (HTTP/1.1, 2 and 3) |
 
+DoH listens on pod port 8443 (the VIP Services map 443 to it) because the
+Block Page app already binds 443 inside each pod.
+
 Plain DNS on 53 is unchanged. The certificate (`25-certificate-dns-tls.yaml`)
 is public Let's Encrypt via DNS-01, so clients trust it out of the box.
 cert-manager writes a PKCS#12 keystore (password: `tls-keystore-password` in
