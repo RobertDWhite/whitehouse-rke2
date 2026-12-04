@@ -1,7 +1,7 @@
 # Security patch layer over upstream NousResearch/hermes-agent v0.18.2 (2026.7.7.2,
 # rev 9de9c25f), built unmodified. Behaviour unchanged; only package versions move.
 ARG BASE=registry.internal.white.fm/hermes-agent:v2026.7.7.2@sha256:9c841866021c54c4596849f6135717e8a4d52ba510b7f52c50aef1de1a283973
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 FROM ${BASE}
 USER root
 # Debian security/point-release fixes (perl, mesa, glib, mbedtls, brotli, docker-cli, ...)
