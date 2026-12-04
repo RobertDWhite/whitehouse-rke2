@@ -82,6 +82,18 @@ spec:
             - name: web
               containerPort: 5380
               protocol: TCP
+            - name: dot
+              containerPort: 853
+              protocol: TCP
+            - name: doq
+              containerPort: 853
+              protocol: UDP
+            - name: doh
+              containerPort: 443
+              protocol: TCP
+            - name: doh3
+              containerPort: 443
+              protocol: UDP
           resources:
             requests:
               cpu: 100m
@@ -104,6 +116,9 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /etc/dns
+            - name: dns-tls
+              mountPath: /etc/dns-tls
+              readOnly: true
 
         - name: zone-importer
           image: registry.internal.white.fm/technitium-sidecar
@@ -142,6 +157,16 @@ spec:
               value: "Udp"
             - name: BLOCK_LISTS
               value: "https://big.oisd.nl/"
+            # Encrypted DNS (DoT/DoH/DoQ). Enabled once the cert-manager
+            # keystore exists at this path (mounted in the technitium
+            # container from the optional technitium-dns-tls Secret).
+            - name: DNS_TLS_CERT_PATH
+              value: "/etc/dns-tls/keystore.p12"
+            - name: DNS_TLS_CERT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: technitium-credentials
+                  key: tls-keystore-password
           resources:
             requests:
               cpu: 25m
@@ -156,6 +181,9 @@ spec:
               mountPath: /zones
             - name: blocklists
               mountPath: /blocklists
+              readOnly: true
+            - name: dns-tls
+              mountPath: /etc/dns-tls
               readOnly: true
 
         - name: metrics-exporter
@@ -211,6 +239,11 @@ spec:
         - name: blocklists
           secret:
             secretName: technitium-blocklists
+        # optional: a missing/unissued cert must never stop DNS pods starting.
+        - name: dns-tls
+          secret:
+            secretName: technitium-dns-tls
+            optional: true
 
   volumeClaimTemplates:
     - metadata:
