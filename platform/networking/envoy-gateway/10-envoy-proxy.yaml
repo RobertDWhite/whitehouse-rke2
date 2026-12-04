@@ -10,6 +10,13 @@ spec:
       envoyDeployment:
         replicas: 2
         pod:
+          annotations:
+            # Mesh Envoy's upstream (outbound) side so gateway->backend hops are
+            # Linkerd mTLS (hybrid ML-KEM-768 key exchange). The listeners skip
+            # the inbound proxy: client IPs must stay real (externalTrafficPolicy
+            # Local, CrowdSec, Authentik) and public TLS is terminated by Envoy.
+            linkerd.io/inject: enabled
+            config.linkerd.io/skip-inbound-ports: "10080,10443"
           nodeSelector:
             kubernetes.io/arch: amd64
           # The gateway VIP uses externalTrafficPolicy Local, so it can only be announced from a node
