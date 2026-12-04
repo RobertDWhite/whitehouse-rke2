@@ -46,7 +46,7 @@ data:
     def _redact(m):
         # Never let a session token / password reach the logs (shipped to Loki):
         # requests exceptions embed the full request URL incl. ?token=/?pass=.
-        return re.sub(r"((?:pass|token)=)[^&\s]+", r"\1***", str(m))
+        return re.sub(r"((?:pass|token|Password)=)[^&\s]+", r"\1***", str(m))
 
     API         = "http://localhost:5380"
     USER        = os.environ.get("TECHNITIUM_USER", "admin")
@@ -62,6 +62,8 @@ data:
 
     PROXY_ADDRESS = os.environ.get("PROXY_ADDRESS", "vpn-proxy.media.svc.cluster.local")
     PROXY_PORT    = os.environ.get("PROXY_PORT", "8888")
+    DNS_TLS_CERT_PATH = os.environ.get("DNS_TLS_CERT_PATH", "")
+    DNS_TLS_CERT_PASSWORD = os.environ.get("DNS_TLS_CERT_PASSWORD", "")
     QUERY_LOGS_APP = "Query Logs (Sqlite)"
     QUERY_LOGS_MAX_DAYS = int(os.environ.get("QUERY_LOGS_MAX_DAYS", "7"))
     # Hard cap on rows so a burst (e.g. an upstream outage retry storm) cannot
@@ -122,6 +124,52 @@ data:
             "enableBlocking": "true",
             "blockListUrls": BLOCK_LISTS,
         }, timeout=30).raise_for_status()
+
+    # ---- encrypted DNS (DoT / DoH / DoQ) -------------------------------------
+
+    def ensure_encrypted_dns(token):
+        """Turn on DNS-over-TLS (853/tcp), DNS-over-QUIC (853/udp) and
+        DNS-over-HTTPS (443/tcp+udp) once the cert-manager keystore exists.
+        Idempotent: only calls settings/set when something differs, because
+        each set restarts the optional-protocol listeners. Never fatal.
+
+        The keystore volume is optional, so before the first issuance the file
+        is absent and this is a no-op; the watch loop retries every few
+        minutes. Technitium re-reads the .p12 itself when cert-manager renews
+        it, so renewals need nothing from here."""
+        if not DNS_TLS_CERT_PATH:
+            return
+        if not os.path.isfile(DNS_TLS_CERT_PATH):
+            print(f"encrypted DNS: {DNS_TLS_CERT_PATH} not present yet; skipping")
+            return
+        try:
+            cur = S.get(f"{API}/api/settings/get", params={"token": token},
+                        timeout=15).json()["response"]
+            want = {
+                "enableDnsOverTls": True,
+                "enableDnsOverHttps": True,
+                "enableDnsOverQuic": True,
+                "enableDnsOverHttp3": True,
+                "dnsOverTlsPort": 853,
+                "dnsOverHttpsPort": 443,
+                "dnsOverQuicPort": 853,
+                "dnsTlsCertificatePath": DNS_TLS_CERT_PATH,
+            }
+            if all(cur.get(k) == v for k, v in want.items()):
+                return
+            data = {"token": token,
+                    "dnsTlsCertificatePassword": DNS_TLS_CERT_PASSWORD}
+            data.update({k: (str(v).lower() if isinstance(v, bool) else str(v))
+                         for k, v in want.items()})
+            # POST so the keystore password never lands in a URL / log line.
+            r = S.post(f"{API}/api/settings/set", data=data, timeout=30)
+            r.raise_for_status()
+            body = r.json()
+            if body.get("status") != "ok":
+                raise RuntimeError(body.get("errorMessage", body.get("status")))
+            print("encrypted DNS enabled: DoT 853/tcp, DoQ 853/udp, DoH 443")
+        except Exception as e:
+            print(f"warn: encrypted DNS reconcile failed: {_redact(e)}", file=sys.stderr)
 
     # ---- outbound HTTP proxy + Query Logs DNS app --------------------------
 
@@ -409,6 +457,7 @@ data:
         # does later join: a delegated install that fails the cluster-cert
         # check just logs a warning.
         ensure_query_logs(token)
+        ensure_encrypted_dns(token)
         # Blocklists still come from the primary only.
         if IS_PRIMARY:
             try:
@@ -467,6 +516,7 @@ data:
             print(f"[secondary] already cluster member of {state.get('clusterDomain')}")
 
         # --- Watch loop: re-import when the on-disk zones change ---------------
+        ticks = 0
         while True:
             current = snapshot()
             if current != last:
@@ -482,6 +532,16 @@ data:
                     except Exception as e:
                         print(f"!! {path}: {_redact(e)}", file=sys.stderr)
                 last = current
+            # Picks up the first certificate issuance (the keystore volume is
+            # optional, so pods can start before it exists). Cheap no-op once
+            # settings match.
+            ticks += 1
+            if ticks % 5 == 0:
+                try:
+                    tok, _ = login()
+                    ensure_encrypted_dns(tok)
+                except Exception as e:
+                    print(f"warn: encrypted DNS check failed: {_redact(e)}", file=sys.stderr)
             time.sleep(60)
 
     if __name__ == "__main__":
