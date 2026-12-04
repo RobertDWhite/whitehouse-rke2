@@ -58,6 +58,7 @@ applies the new Secret, the sidecar in each pod hot-reloads within ~60s.
 | `22-service-headless.yaml` | Per-pod DNS for emergency CronJob targeting |
 | `40-httproute-internal.yaml` | `technitium.internal.white.fm` + `dns.internal.white.fm` |
 | `50-configmap-import-script.yaml` | Sidecar Python script (watch + import) |
+| `image/Dockerfile` | Custom Technitium image: upstream binaries on a PQ-capable OS layer (see below) |
 | `90-emergency-pihole-sync.yaml` | Disabled by default — manual Pi-hole → Technitium re-sync |
 
 ## First-time setup
@@ -134,6 +135,44 @@ Both VIPs ultimately serve the same pods, so this is mostly a comfort feature �
 real resilience comes from the 4-pod spread + MetalLB L2 failover (sub-10s when
 an elected node dies). Add a public secondary in your router (`1.1.1.1` /
 `9.9.9.9`) if you want survivable DNS during a full Technitium outage.
+
+## Custom image (post-quantum TLS)
+
+The Technitium container is `registry.internal.white.fm/technitium-dns`, not
+upstream's `technitium/dns-server`. Upstream builds on .NET 10 / Ubuntu 24.04,
+whose OpenSSL 3.0 has no ML-KEM, so its TLS endpoints (DoT, DoH, web/cluster
+on 53443) can only negotiate classical key exchange. .NET on Linux hands TLS
+to the system OpenSSL, and OpenSSL 3.5+ offers hybrid `X25519MLKEM768` by
+default, so `image/Dockerfile` only swaps the OS layer:
+
+- base `dotnet/aspnet:10.0.x-resolute` (Ubuntu 26.04, OpenSSL 3.5) plus the
+  matching Microsoft repo for `libmsquic`;
+- `/opt/technitium/dns` copied unchanged from the pinned upstream release
+  image; entrypoint, CMD, ports and extra packages match upstream's Dockerfile.
+
+The build fails if the OS OpenSSL lacks ML-KEM. Classical-only clients still
+connect (X25519). Plain DNS on 53 is unencrypted and unaffected.
+
+Upgrading (new Technitium release or .NET patch): Renovate opens a PR bumping
+the `FROM` lines in `image/Dockerfile`. Merging that deploys nothing by itself.
+Rebuild and repin:
+
+```sh
+cd platform/networking/technitium/image
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t registry.internal.white.fm/technitium-dns:<ver>-pq1 --push .
+# then set newTag + digest in ../kustomization.yaml
+```
+
+Verify after rollout (expects `Negotiated TLS1.3 group: X25519MLKEM768`):
+
+```sh
+kubectl -n technitium port-forward pod/technitium-0 15344:53443 &
+openssl s_client -connect 127.0.0.1:15344 -groups X25519MLKEM768 -brief </dev/null
+```
+
+To drop back to upstream, delete the `newName`/`digest` lines from the
+`technitium/dns-server` entry in `kustomization.yaml`.
 
 ## Upstream resolvers + blocklists
 
