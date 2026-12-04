@@ -14,6 +14,8 @@ spec:
     metadata:
       labels:
         app: technitium
+      annotations:
+        config.linkerd.io/skip-inbound-ports: 53,443,853,8443
     spec:
       terminationGracePeriodSeconds: 30
       affinity:
@@ -210,8 +212,8 @@ spec:
               containerPort: 9180
               protocol: TCP
           resources:
-            requests: { cpu: 10m, memory: 32Mi }
-            limits:   { cpu: 100m, memory: 96Mi }
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 96Mi}
           # NO readinessProbe on purpose. This is a throwaway metrics sidecar
           # that runtime-pip-installs `requests` through the VPN proxy on
           # startup; when it hung or its egress was down it flipped the pod
