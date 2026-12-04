@@ -4,6 +4,10 @@ metadata:
   name: technitium-dns
   namespace: technitium
   annotations:
+    # Server-side apply: client-side apply merges Service/container ports by
+    # port number alone, so UDP 853/443 (DoQ, DoH3) collapsed into the TCP
+    # entries. SSA keys ports on (port, protocol).
+    argocd.argoproj.io/sync-options: ServerSideApply=true
     metallb.universe.tf/loadBalancerIPs: 10.99.5.50
 spec:
   type: LoadBalancer
@@ -20,6 +24,7 @@ spec:
       protocol: TCP
       targetPort: 53
     # Encrypted DNS (cert: 25-certificate-dns-tls.yaml, name dns.internal.white.fm)
+    # DoH listens on pod port 8443: the Block Page app already owns 443 in the pod.
     - name: dot
       port: 853
       protocol: TCP
@@ -31,11 +36,11 @@ spec:
     - name: doh
       port: 443
       protocol: TCP
-      targetPort: 443
+      targetPort: 8443
     - name: doh3
       port: 443
       protocol: UDP
-      targetPort: 443
+      targetPort: 8443
 ---
 # Secondary VIP — backs any healthy technitium pod.
 
@@ -45,6 +50,10 @@ metadata:
   name: technitium-dns-secondary
   namespace: technitium
   annotations:
+    # Server-side apply: client-side apply merges Service/container ports by
+    # port number alone, so UDP 853/443 (DoQ, DoH3) collapsed into the TCP
+    # entries. SSA keys ports on (port, protocol).
+    argocd.argoproj.io/sync-options: ServerSideApply=true
     metallb.universe.tf/loadBalancerIPs: 10.99.5.51
 spec:
   type: LoadBalancer
@@ -61,6 +70,7 @@ spec:
       protocol: TCP
       targetPort: 53
     # Encrypted DNS (cert: 25-certificate-dns-tls.yaml, name dns.internal.white.fm)
+    # DoH listens on pod port 8443: the Block Page app already owns 443 in the pod.
     - name: dot
       port: 853
       protocol: TCP
@@ -72,8 +82,8 @@ spec:
     - name: doh
       port: 443
       protocol: TCP
-      targetPort: 443
+      targetPort: 8443
     - name: doh3
       port: 443
       protocol: UDP
-      targetPort: 443
+      targetPort: 8443

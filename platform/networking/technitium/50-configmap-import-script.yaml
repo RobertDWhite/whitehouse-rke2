@@ -129,7 +129,7 @@ data:
 
     def ensure_encrypted_dns(token):
         """Turn on DNS-over-TLS (853/tcp), DNS-over-QUIC (853/udp) and
-        DNS-over-HTTPS (443/tcp+udp) once the cert-manager keystore exists.
+        DNS-over-HTTPS (pod 8443/tcp+udp, VIP 443) once the cert-manager keystore exists.
         Idempotent: only calls settings/set when something differs, because
         each set restarts the optional-protocol listeners. Never fatal.
 
@@ -151,7 +151,9 @@ data:
                 "enableDnsOverQuic": True,
                 "enableDnsOverHttp3": True,
                 "dnsOverTlsPort": 853,
-                "dnsOverHttpsPort": 443,
+                # 443 in the pod belongs to the Block Page app (blocked-domain
+                # landing page); the VIP Services map 443 -> 8443.
+                "dnsOverHttpsPort": 8443,
                 "dnsOverQuicPort": 853,
                 "dnsTlsCertificatePath": DNS_TLS_CERT_PATH,
             }
@@ -167,7 +169,7 @@ data:
             body = r.json()
             if body.get("status") != "ok":
                 raise RuntimeError(body.get("errorMessage", body.get("status")))
-            print("encrypted DNS enabled: DoT 853/tcp, DoQ 853/udp, DoH 443")
+            print("encrypted DNS enabled: DoT 853/tcp, DoQ 853/udp, DoH 8443 (VIP 443)")
         except Exception as e:
             print(f"warn: encrypted DNS reconcile failed: {_redact(e)}", file=sys.stderr)
 

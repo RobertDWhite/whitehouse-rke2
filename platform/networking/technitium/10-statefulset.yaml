@@ -82,18 +82,17 @@ spec:
             - name: web
               containerPort: 5380
               protocol: TCP
+            # Encrypted DNS. UDP 853 (DoQ) and UDP 8443 (DoH3) are served too
+            # but not listed: client-side apply merges containerPorts by
+            # number, and these are informational (the Services target the
+            # port numbers directly). DoH is on 8443 because the Block Page
+            # app owns 443 in the pod.
             - name: dot
               containerPort: 853
               protocol: TCP
-            - name: doq
-              containerPort: 853
-              protocol: UDP
             - name: doh
-              containerPort: 443
+              containerPort: 8443
               protocol: TCP
-            - name: doh3
-              containerPort: 443
-              protocol: UDP
           resources:
             requests:
               cpu: 100m
