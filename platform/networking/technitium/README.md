@@ -202,7 +202,10 @@ Clients:
 
 - **Fleet-managed Apple devices** (fleets Family - macOS, iPhones, iPads) get
   `apps/misc/fleet/gitops/lib/apple/profiles/encrypted-dns.mobileconfig`:
-  Technitium DoH at home, Cloudflare DoT everywhere else.
+  Technitium DoH at home; off-site the device uses the local network's DNS.
+  Apple activates only one DNS settings payload at a time, so the profile
+  must carry just this one (an earlier home + Cloudflare-away version left
+  the Technitium payload disabled and devices on plain UDP at home).
 - **Other Apple devices (macOS/iOS/iPadOS):** install `clients/encrypted-dns.mobileconfig`.
   It only applies on networks whose DHCP DNS is one of the Technitium VIPs,
   so it stays out of the way off-site.
