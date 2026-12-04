@@ -30,8 +30,15 @@ generators:
   - ksops.yaml
 
 images:
+  # Upstream Technitium binaries re-based onto dotnet/aspnet 10 resolute
+  # (Ubuntu 26.04, OpenSSL 3.5) so TLS negotiates hybrid X25519MLKEM768.
+  # Built multi-arch from ./image. Renovate bumps the FROM lines there on
+  # new upstream releases; merging that alone deploys nothing, so rebuild,
+  # push and repin here (see README "Custom image").
   - name: technitium/dns-server
-    newTag: "15.6.2"
+    newName: registry.internal.white.fm/technitium-dns
+    newTag: "15.6.2-pq1"
+    digest: sha256:8b0acade518cec0c0deb1fe735f2b60820535660ab567283565823fb09bc3f1c
   # Custom sidecar (requests/urllib3/PyYAML baked in) for zone-importer +
   # metrics-exporter — replaces the old python:alpine + runtime pip. Built
   # multi-arch (amd64+arm64) from ./sidecar, pushed to the internal registry.
