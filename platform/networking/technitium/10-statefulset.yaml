@@ -3,6 +3,10 @@ kind: StatefulSet
 metadata:
   name: technitium
   namespace: technitium
+  annotations:
+    # Server-side apply so the UDP containerPorts (853 DoQ, 443 DoH3) aren't
+    # merged into the same-numbered TCP ones (client-side apply keys on port).
+    argocd.argoproj.io/sync-options: ServerSideApply=true
 spec:
   serviceName: technitium-headless
   replicas: 4
