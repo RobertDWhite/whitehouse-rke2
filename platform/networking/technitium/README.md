@@ -53,7 +53,9 @@ applies the new Secret, the sidecar in each pod hot-reloads within ~60s.
 | `35-zones-secret.sops.yaml` | sops-encrypted Secret with all zone YAMLs as keys |
 | `30-secret.sops.yaml` | sops-encrypted credentials (Technitium admin + Pi-hole API) |
 | `10-statefulset.yaml` | 4-replica StatefulSet + `zone-importer` sidecar in each pod |
-| `20-service-dns.yaml` | LoadBalancer (MetalLB IPs `10.99.5.50` + `10.99.5.51`) for UDP/TCP 53 |
+| `20-service-dns.yaml` | LoadBalancer (MetalLB IPs `10.99.5.50` + `10.99.5.51`) for UDP/TCP 53, DoT/DoQ 853, DoH 443 |
+| `25-certificate-dns-tls.yaml` | Let's Encrypt cert + PKCS#12 keystore for `dns.internal.white.fm` (encrypted DNS) |
+| `clients/encrypted-dns.mobileconfig` | Apple DoH profile (home-network only via on-demand rules) |
 | `21-service-web.yaml` | ClusterIP for the 5380 admin UI |
 | `22-service-headless.yaml` | Per-pod DNS for emergency CronJob targeting |
 | `40-httproute-internal.yaml` | `technitium.internal.white.fm` + `dns.internal.white.fm` |
@@ -173,6 +175,45 @@ openssl s_client -connect 127.0.0.1:15344 -groups X25519MLKEM768 -brief </dev/nu
 
 To drop back to upstream, delete the `newName`/`digest` lines from the
 `technitium/dns-server` entry in `kustomization.yaml`.
+
+## Encrypted DNS (DoT / DoH / DoQ)
+
+`dns.internal.white.fm` (the `10.99.5.50` VIP; `.51` also serves it) accepts:
+
+| Protocol | Endpoint |
+| --- | --- |
+| DNS-over-TLS | `dns.internal.white.fm:853` (TCP) |
+| DNS-over-QUIC | `quic://dns.internal.white.fm:853` (UDP) |
+| DNS-over-HTTPS | `https://dns.internal.white.fm/dns-query` (HTTP/1.1, 2 and 3) |
+
+Plain DNS on 53 is unchanged. The certificate (`25-certificate-dns-tls.yaml`)
+is public Let's Encrypt via DNS-01, so clients trust it out of the box.
+cert-manager writes a PKCS#12 keystore (password: `tls-keystore-password` in
+`30-secret.sops.yaml`) into Secret `technitium-dns-tls`, mounted optionally at
+`/etc/dns-tls`. The `zone-importer` sidecar's `ensure_encrypted_dns()` turns the
+protocols on once the file exists (at startup and every ~5 min), and Technitium
+reloads the file on renewal. TLS key exchange is hybrid post-quantum
+(`X25519MLKEM768`) for clients that offer it (see "Custom image").
+
+Clients:
+
+- **Apple (macOS/iOS/iPadOS):** install `clients/encrypted-dns.mobileconfig`.
+  It only applies on networks whose DHCP DNS is one of the Technitium VIPs,
+  so it stays out of the way off-site.
+- **Android:** Settings > Network > Private DNS > `dns.internal.white.fm`.
+  This is device-wide and doesn't fall back. Off-site, the name won't
+  resolve or connect, so switch it back to Automatic when you leave.
+- **Browsers/other:** the DoH URL above.
+
+Check:
+
+```sh
+kdig @10.99.5.50 +tls-ca +tls-host=dns.internal.white.fm example.com
+curl -s -H 'accept: application/dns-json' \
+  'https://dns.internal.white.fm/dns-query?name=example.com&type=A'
+openssl s_client -connect 10.99.5.50:853 -servername dns.internal.white.fm \
+  -groups X25519MLKEM768 -brief </dev/null
+```
 
 ## Upstream resolvers + blocklists
 

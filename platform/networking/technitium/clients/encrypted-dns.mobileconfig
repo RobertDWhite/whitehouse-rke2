@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Encrypted DNS (DNS-over-HTTPS) to Technitium for macOS / iOS / iPadOS.
+  Install: AirDrop or open the file, then Settings > General > VPN & Device
+  Management (iOS) or System Settings > General > Device Management (macOS).
+
+  On-demand rules: only used while the network's DHCP hands out the
+  Technitium VIPs (10.99.5.50-53), i.e. on the home LAN. Anywhere
+  else the profile stays out of the way, so DNS keeps working off-site.
+-->
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.dnsSettings.managed</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadIdentifier</key>
+      <string>fm.white.internal.dns.doh</string>
+      <key>PayloadUUID</key>
+      <string>5C53F6CC-41F1-45CB-9F29-DF06E3D48A14</string>
+      <key>PayloadDisplayName</key>
+      <string>Technitium DNS-over-HTTPS</string>
+      <key>DNSSettings</key>
+      <dict>
+        <key>DNSProtocol</key>
+        <string>HTTPS</string>
+        <key>ServerURL</key>
+        <string>https://dns.internal.white.fm/dns-query</string>
+        <key>ServerAddresses</key>
+        <array>
+          <string>10.99.5.50</string>
+          <string>10.99.5.51</string>
+        </array>
+      </dict>
+      <key>OnDemandRules</key>
+      <array>
+        <dict>
+          <key>Action</key>
+          <string>Connect</string>
+          <key>DNSServerAddressMatch</key>
+          <array>
+            <string>10.99.5.50</string>
+            <string>10.99.5.51</string>
+            <string>10.99.5.52</string>
+            <string>10.99.5.53</string>
+          </array>
+        </dict>
+        <dict>
+          <key>Action</key>
+          <string>Disconnect</string>
+        </dict>
+      </array>
+      <key>ProhibitDisablement</key>
+      <false/>
+    </dict>
+  </array>
+  <key>PayloadDisplayName</key>
+  <string>Home encrypted DNS</string>
+  <key>PayloadIdentifier</key>
+  <string>fm.white.internal.dns</string>
+  <key>PayloadRemovalDisallowed</key>
+  <false/>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>549EEC5F-7B6C-4EE9-ABD3-56C2F47712A8</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>
