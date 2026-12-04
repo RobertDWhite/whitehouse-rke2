@@ -200,7 +200,10 @@ reloads the file on renewal. TLS key exchange is hybrid post-quantum
 
 Clients:
 
-- **Apple (macOS/iOS/iPadOS):** install `clients/encrypted-dns.mobileconfig`.
+- **Fleet-managed Apple devices** (fleets Family - macOS, iPhones, iPads) get
+  `apps/misc/fleet/gitops/lib/apple/profiles/encrypted-dns.mobileconfig`:
+  Technitium DoH at home, Cloudflare DoT everywhere else.
+- **Other Apple devices (macOS/iOS/iPadOS):** install `clients/encrypted-dns.mobileconfig`.
   It only applies on networks whose DHCP DNS is one of the Technitium VIPs,
   so it stays out of the way off-site.
 - **Android:** Settings > Network > Private DNS > `dns.internal.white.fm`.
