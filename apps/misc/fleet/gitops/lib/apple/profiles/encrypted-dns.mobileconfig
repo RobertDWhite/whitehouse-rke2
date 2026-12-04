@@ -2,10 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Encrypted DNS: Technitium over DNS-over-HTTPS (dns.internal.white.fm) on
-  the home network only (the network's DHCP DNS is a Technitium VIP,
-  10.99.5.50-53), for blocklists and *.internal.white.fm. TLS is hybrid
-  post-quantum (X25519MLKEM768). Away from home the on-demand rule
-  disconnects and the device uses the local network's DNS.
+  the home Wi-Fi only, for blocklists and *.internal.white.fm. TLS is hybrid
+  post-quantum (X25519MLKEM768). Away from home (cellular or any other
+  Wi-Fi) the on-demand rules disconnect and the device uses that network's
+  DNS. Wired Macs at home match on the Technitium VIPs as DHCP DNS.
+  Match Wi-Fi on SSID, not DNSServerAddressMatch: once this payload is active
+  the device's own DNS servers are 10.99.5.50/.51, so an address match kept
+  matching after leaving home and DNS died off-network.
   Keep this to ONE com.apple.dnsSettings.managed payload: Apple activates
   only one DNS settings configuration at a time, so a second (e.g. an
   "away" Cloudflare payload) wins and leaves this one disabled.
@@ -25,7 +28,18 @@
       <key>OnDemandRules</key>
       <array>
         <dict>
+          <key>Action</key><string>Disconnect</string>
+          <key>InterfaceTypeMatch</key><string>Cellular</string>
+        </dict>
+        <dict>
           <key>Action</key><string>Connect</string>
+          <key>InterfaceTypeMatch</key><string>WiFi</string>
+          <key>SSIDMatch</key>
+          <array><string>The White House</string></array>
+        </dict>
+        <dict>
+          <key>Action</key><string>Connect</string>
+          <key>InterfaceTypeMatch</key><string>Ethernet</string>
           <key>DNSServerAddressMatch</key>
           <array><string>10.99.5.50</string><string>10.99.5.51</string><string>10.99.5.52</string><string>10.99.5.53</string></array>
         </dict>

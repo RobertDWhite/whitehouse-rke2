@@ -207,8 +207,10 @@ Clients:
   must carry just this one (an earlier home + Cloudflare-away version left
   the Technitium payload disabled and devices on plain UDP at home).
 - **Other Apple devices (macOS/iOS/iPadOS):** install `clients/encrypted-dns.mobileconfig`.
-  It only applies on networks whose DHCP DNS is one of the Technitium VIPs,
-  so it stays out of the way off-site.
+  It only applies on the home Wi-Fi SSID (or wired with a Technitium VIP as
+  DHCP DNS), so it stays out of the way off-site. Don't match Wi-Fi on DNS
+  server address: once the profile is active the device's DNS servers are
+  the VIPs, so the rule kept matching after leaving home and DNS died.
 - **Android:** Settings > Network > Private DNS > `dns.internal.white.fm`.
   This is device-wide and doesn't fall back. Off-site, the name won't
   resolve or connect, so switch it back to Automatic when you leave.
