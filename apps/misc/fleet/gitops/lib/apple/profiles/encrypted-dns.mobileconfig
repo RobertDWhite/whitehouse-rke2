@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Encrypted DNS, two payloads with mutually exclusive on-demand rules:
-  - Home (the network's DHCP DNS is a Technitium VIP, 10.99.5.50-53):
-    Technitium over DNS-over-HTTPS (dns.internal.white.fm), for blocklists
-    and *.internal.white.fm. TLS is hybrid post-quantum (X25519MLKEM768).
-  - Anywhere else: Cloudflare over DNS-over-TLS (one.one.one.one).
+  Encrypted DNS: Technitium over DNS-over-HTTPS (dns.internal.white.fm) on
+  the home network only (the network's DHCP DNS is a Technitium VIP,
+  10.99.5.50-53), for blocklists and *.internal.white.fm. TLS is hybrid
+  post-quantum (X25519MLKEM768). Away from home the on-demand rule
+  disconnects and the device uses the local network's DNS.
+  Keep this to ONE com.apple.dnsSettings.managed payload: Apple activates
+  only one DNS settings configuration at a time, so a second (e.g. an
+  "away" Cloudflare payload) wins and leaves this one disabled.
   Server side: platform/networking/technitium (README "Encrypted DNS").
 -->
 <plist version="1.0">
@@ -34,30 +37,6 @@
       <key>PayloadIdentifier</key><string>com.fleetdm.profile.7a6e6b06-b87a-42db-aabe-f9ab45914217.dns-home</string>
       <key>PayloadType</key><string>com.apple.dnsSettings.managed</string>
       <key>PayloadUUID</key><string>A000D9FA-360F-4A85-B779-DCDF944F23E7</string>
-      <key>PayloadVersion</key><integer>1</integer>
-    </dict>
-    <dict>
-      <key>DNSSettings</key>
-      <dict>
-        <key>DNSProtocol</key><string>TLS</string>
-        <key>ServerName</key><string>one.one.one.one</string>
-        <key>ServerAddresses</key><array><string>2606:4700:4700::1111</string><string>2606:4700:4700::1001</string><string>1.1.1.1</string><string>1.0.0.1</string></array>
-      </dict>
-      <key>OnDemandRules</key>
-      <array>
-        <dict>
-          <key>Action</key><string>Disconnect</string>
-          <key>DNSServerAddressMatch</key>
-          <array><string>10.99.5.50</string><string>10.99.5.51</string><string>10.99.5.52</string><string>10.99.5.53</string></array>
-        </dict>
-        <dict>
-          <key>Action</key><string>Connect</string>
-        </dict>
-      </array>
-      <key>PayloadDisplayName</key><string>Encrypted DNS (away, Cloudflare)</string>
-      <key>PayloadIdentifier</key><string>com.fleetdm.profile.7a6e6b06-b87a-42db-aabe-f9ab45914217.dns</string>
-      <key>PayloadType</key><string>com.apple.dnsSettings.managed</string>
-      <key>PayloadUUID</key><string>7a6e6b06-b87a-42db-aabe-f9ab45914215</string>
       <key>PayloadVersion</key><integer>1</integer>
     </dict>
   </array>
