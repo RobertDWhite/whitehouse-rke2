@@ -22,7 +22,7 @@
 
 FROM technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245 AS upstream
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.13-resolute@sha256:2d17ca29ae95621a8a47f3581c027b71192a89b6a9a5b22cbfc8a3d10de1f4be
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-resolute@sha256:22a5d2276b92021c21595dd32bd5de18c95e5f5046478e40d1b4badca060370f
 
 ADD --link https://packages.microsoft.com/config/ubuntu/26.04/packages-microsoft-prod.deb /
 RUN <<HEREDOC
