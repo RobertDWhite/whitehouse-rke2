@@ -35,7 +35,7 @@ import torch
 WORK = os.environ.get("WORK", "/work/White")
 CACHE = os.environ.get("MODEL_CACHE", "/work/.cache/models")
 LLM = os.environ.get("LLM_URL", "http://qwen-flash.qwen-flash.svc.cluster.local:8000/v1")
-LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3.6-35b-a3b")
+LLM_MODEL = os.environ.get("LLM_MODEL", "qwen4-35b-a3b")
 FORCE = os.environ.get("FORCE") == "1"
 WINDOW = 600          # seconds per group when a segment has no "chunk"
 CLIPS = 12            # utterances embedded per group

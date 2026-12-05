@@ -43,7 +43,7 @@ concurrently:
    at a time at roughly 5x realtime once vLLM is warm. Expect about 15 h for the
    White folder's 78 h. While a tape is running, ollama-5090 is unloaded and new
    Riffado recordings wait their turn.
-3. **caption**: every 640 px frame goes to qwen-flash (GB10, `qwen3.6-35b-a3b`,
+3. **caption**: every 640 px frame goes to qwen-flash (GB10, `qwen4-35b-a3b`,
    vision). It describes the scene and reads the camcorder date stamp, about
    1 s per frame with 4 in flight.
 4. **classify**: qwen-flash reads the frame timeline and the transcript. It

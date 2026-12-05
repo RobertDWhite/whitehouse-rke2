@@ -1,0 +1,60 @@
+{
+  "label": "qwen4-single",
+  "concurrency": 1,
+  "warmup": {
+    "prompt": "warmup",
+    "label": "qwen4-single",
+    "concurrency": 1,
+    "prompt_tokens": 36,
+    "output_tokens": 512,
+    "ttft_seconds": 0.10920366697246209,
+    "elapsed_seconds": 12.005692249978893,
+    "decode_tokens_per_second": 42.954868183185944,
+    "end_to_end_tokens_per_second": 42.64643715158534,
+    "finish_reason": "length",
+    "response": "# Binary Search Tree (BST)\n\nA **binary search tree** is a rooted binary tree data structure where each node satisfies the following property:\n\n- All values in the **left subtree** are *less than* the node's value.\n- All values in the **right subtree** are *greater than* the node's value.\n- Both left and right subtrees are themselves binary search trees.\n\nThis ordering allows for efficient searching, insertion, and deletion \u2014 typically **O(log n)** in a balanced tree, though it degrades to **O(n)** in the worst case (e.g., inserting sorted data).\n\n---\n\n## Core Operations\n\n### 1. Search\nStart at the root. Compare the target value to the current node:\n- If it matches \u2192 found.\n- If it's smaller \u2192 move left.\n- If it's larger \u2192 move right.\n\nRepeat until the value is found or a null node is reached.\n\n```\nSearch(42) in tree: [50, 30, 70, 20, 40]\n  50 \u2192 42 < 50, go left\n  30 \u2192 42 > 30, go right\n  40 \u2192 42 > 40, go right\n  null \u2192 not found\n```\n\n### 2. Insertion\nFollow the same path as a search. When you reach a null position, place the new node there.\n\n### 3. Deletion\nThree cases:\n1. **Leaf node** \u2014 simply remove it.\n2. **One child** \u2014 replace the node with its child.\n3. **Two children** \u2014 replace the node's value with its **in-order successor** (smallest value in the right subtree) or **in-order predecessor** (largest value in the left subtree), then delete that successor/predecessor from its original position.\n\n---\n\n## Traversals\n\n| Traversal       | Order              | Result (example tree) |\n|-----------------|--------------------|-----------------------|\n| **In-order**     | Left \u2192 Node \u2192 Right | Sorted ascending      |\n| **Pre-order**    | Node \u2192 Left \u2192 Right| Useful for copying     |\n| **Post-order**   | Left \u2192 Right \u2192 Node| Useful for deletion   |\n\n---\n\n## Key Takeaway\n\nA BST maintains **sorted order** through its"
+  },
+  "results": [
+    {
+      "prompt": "coding",
+      "label": "qwen4-single",
+      "concurrency": 1,
+      "prompt_tokens": 73,
+      "output_tokens": 512,
+      "ttft_seconds": 0.14536629198119044,
+      "elapsed_seconds": 11.699033541954122,
+      "decode_tokens_per_second": 44.22954103501208,
+      "end_to_end_tokens_per_second": 43.76429883407952,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation in Python\n\n## Core Concept\n\nAn LRU (Least Recently Used) cache evicts the oldest-accessed item when it exceeds capacity. Both `get` and `put` operations must run in **O(1)** time, which we achieve by combining a **hash map** with a **doubly-linked list**.\n\n## Implementation\n\n```python\nfrom typing import Optional\n\n\nclass _Node:\n    \"\"\"Doubly-linked list node holding a single cache entry.\"\"\"\n\n    __slots__ = (\"key\", \"value\", \"prev\", \"next\")\n\n    def __init__(self, key: str = \"\", value: int = 0) -> None:\n        self.key: str = key\n        self.value: int = value\n        self.prev: Optional[_Node] = None\n        self.next: Optional[_Node] = None\n\n\nclass LRUCache:\n    \"\"\"\n    Least Recently Used cache with O(1) get and put.\n\n    Invariants:\n        1. Every key in the dict has exactly one corresponding node in the\n           linked list, and vice versa.\n        2. The linked list is ordered from most-recently-used (head) to\n           least-recently-used (tail).\n        3. len(self._map) <= self._capacity at all times.\n        4. Sentinel nodes (head/tail) always exist so that insertions and\n           removals never require null checks.\n    \"\"\"\n\n    def __init__(self, capacity: int) -> None:\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be positive\")\n        self._capacity: int = capacity\n        self._map: dict[str, _Node] = {}\n\n        # Sentinel nodes simplify edge-case handling.\n        self._head: _Node = _Node()  # most-recently-used side\n        self._tail: _Node = _Node()  # least-recently-used side\n        self._head.next = self._tail\n        self._tail.prev = self._head\n\n    # ------------------------------------------------------------------ #\n    #  Public API                                                         #\n    # ------------------------------------------------------------------ #\n\n    def get(self, key: str) -> Optional[int]:\n        \"\"\"Return the value for *key*, or None if not cached.\n\n        Side effect: marks *key* as most-recently-used.\n        \"\"\"\n       "
+    },
+    {
+      "prompt": "operations",
+      "label": "qwen4-single",
+      "concurrency": 1,
+      "prompt_tokens": 66,
+      "output_tokens": 512,
+      "ttft_seconds": 0.1387331670266576,
+      "elapsed_seconds": 12.609831667039543,
+      "decode_tokens_per_second": 40.97542055342679,
+      "end_to_end_tokens_per_second": 40.60323829209404,
+      "finish_reason": "length",
+      "response": "# Kubernetes Resource Management During Rolling Deployments of Stateful Inference Services\n\n## The Interplay\n\nWhen you deploy a stateful inference service\u2014say, a model server that loads a 4 GB weight file into GPU memory\u2014Kubernetes must coordinate several mechanisms to avoid downtime. Resource requests and limits determine scheduling and runtime enforcement. Readiness probes gate traffic. Graceful shutdown periods prevent request loss. During a rolling deployment, all four interact in a tightly coupled sequence.\n\n**Resource requests** tell the scheduler where to place pods. **Limits** cap CPU and memory at runtime, triggering throttling or OOM kills. **Readiness probes** ensure a pod only receives traffic once it's fully initialized\u2014critical for inference servers that may take 30+ seconds to load models. **Graceful shutdown** (controlled by `terminationGracePeriodSeconds`) gives the old pod time to finish in-flight requests before being killed.\n\n## Concrete Example\n\nConsider a BERT-based inference service deployed as a Deployment with a rolling update strategy:\n\n```yaml\napiVersion: apps/v1\nkind: Deployment\nspec:\n  replicas: 4\n  strategy:\n    rollingUpdate:\n      maxSurge: 1\n      maxUnavailable: 0\n  template:\n    spec:\n      terminationGracePeriodSeconds: 60\n      containers:\n      - name: inference-server\n        image: myrepo/inference:v2\n        resources:\n          requests:\n            memory: \"6Gi\"\n            cpu: \"2\"\n            nvidia.com/gpu: 1\n          limits:\n            memory: \"8Gi\"\n            cpu: \"4\"\n        readinessProbe:\n          httpGet:\n            path: /health/ready\n            port: 8080\n          initialDelaySeconds: 10\n          periodSeconds: 5\n          failureThreshold: 3\n        lifecycle:\n          preStop:\n            exec:\n              command: [\"/bin/sh\", \"-c\", \"sleep 5\"]\n```\n\nHere's what happens during deployment:\n\n1. **Scale-up phase**: Kubernetes creates a new pod (maxSurge: 1). The scheduler places it on a node with an available GPU and 6 Gi of requested memory. The container starts, loads model weights (~25 seconds), and the readiness probe begins passing after `initialDelaySeconds` + first successful check.\n\n2. **Traffic shift**:"
+    },
+    {
+      "prompt": "reasoning",
+      "label": "qwen4-single",
+      "concurrency": 1,
+      "prompt_tokens": 77,
+      "output_tokens": 512,
+      "ttft_seconds": 0.1546520420233719,
+      "elapsed_seconds": 14.908799250028096,
+      "decode_tokens_per_second": 34.63478058931182,
+      "end_to_end_tokens_per_second": 34.34213523258992,
+      "finish_reason": "length",
+      "response": "# A Fair Benchmark for Comparing Local LLM Inference Servers on Coding Tasks\n\n## Defining the Scope\n\nBefore measuring anything, pin down what \"coding assistant\" means in your context. Are you benchmarking autocomplete (short, frequent requests), function generation (medium-length, single-shot), or multi-turn code review (long context, conversational)? Each workload stresses different parts of the inference pipeline. Pick two or three representative task types and commit to them for both servers.\n\n## Separating the Five Dimensions\n\n**Input processing (prefill).** Measure time-to-first-token (TTFT) on prompts of varying length\u2014128, 512, and 2048 tokens. Use a tokenizer-matched prompt set so both servers process identical token sequences. Record wall-clock time from request submission to the first streamed token. This isolates the prefill phase from generation and reveals differences in prompt batching, KV-cache initialization, and tokenizer efficiency.\n\n**Output generation (decode).** After TTFT, measure tokens-per-second (TPS) over a fixed output budget (e.g., 256 tokens). Use `--ignore-eos` or equivalent flags to prevent early stopping from skewing results. Run each prompt five times and report median TPS with standard deviation. If one server supports speculative decoding or quantized KV-cache, note the configuration explicitly\u2014these are architectural advantages, not bugs.\n\n**Concurrency.** Send N parallel requests (N = 1, 4, 8, 16) using identical prompts and measure aggregate throughput and per-request latency degradation. A server that handles eight concurrent requests with minimal latency increase is more useful in a team setting than one that serializes. Use a load generator like `locust` or a custom `asyncio` script with synchronized start times to avoid ramp artifacts.\n\n**Caching.** Test with and without prompt-prefix reuse. Send the same 512-token system prompt followed by different user queries. Measure whether the second request's TTFT drops. If one server supports prefix caching or radix-tree attention and the other doesn't, this is a legitimate differentiator\u2014document it rather than disabling it.\n\n**Answer quality.** Latency means nothing if the code is wrong. Build a small evaluation set of 30\u201350 coding problems with unit tests or expected outputs. Use `pass@1` (does the first generated solution pass all tests?) as your primary metric. Run both servers with identical sampling parameters (temperature, top-p,"
+    }
+  ],
+  "wall_seconds": 39.21772937499918,
+  "aggregate_end_to_end_tokens_per_second": 39.16595949022946
+}

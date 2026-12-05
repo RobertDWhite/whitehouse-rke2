@@ -16,13 +16,13 @@ vault into it. Like `apps/ai/brain`, nothing here describes what is in the vault
 Set in `15-configmap-models.yaml`; the MCP server and the ingest worker read
 the same values through `config/graphiti.yaml`.
 
-- **LLM**: `qwen3.8:27b` through the shared Ollama router
-  (`ollama-router.ai-stack`). Graphiti calls it with `json_schema` structured
-  output (OpenAI-compatible chat completions). The 27B runs on the Mac mini,
-  so extraction is slow (minutes per episode). When `qwen-flash` (node-10) is
-  up, pointing `LLM_API_URL`/`LLM_MODEL` at it is faster and stronger; any
-  OpenAI-compatible endpoint works, including a hosted one (put its key in a
-  SOPS secret and set `LLM_API_KEY` from it).
+- **LLM**: `qwen4-35b-a3b` on `qwen-flash` (vLLM on the GB10, node-10).
+  Graphiti calls it with `json_schema` structured output (OpenAI-compatible
+  chat completions). Until 2026-12-04 this used `qwen3.8:27b` on the Mac mini
+  through the Ollama router, which took minutes per episode; switching back is
+  an `LLM_API_URL`/`LLM_MODEL` change. Any OpenAI-compatible endpoint works,
+  including a hosted one (put its key in a SOPS secret and set `LLM_API_KEY`
+  from it).
 - **Embeddings**: local TEI, CPU only. Changing the embedding model or its
   dimensions invalidates every stored vector: clear the graph and re-ingest.
 

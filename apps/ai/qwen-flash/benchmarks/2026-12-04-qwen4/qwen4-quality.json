@@ -1,0 +1,440 @@
+{
+  "model": "qwen4-35b-a3b",
+  "thinking": false,
+  "max_tokens": 2048,
+  "results": [
+    {
+      "case": "closure",
+      "passed": false,
+      "expected": {
+        "result": [
+          2,
+          2,
+          2
+        ]
+      },
+      "seconds": 4.411493583000265,
+      "response": {
+        "id": "chatcmpl-b518de47",
+        "object": "chat.completion",
+        "created": 1796442483,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "## Analysis\n\nThe key issue here is **late binding** in Python closures.\n\n1. `fs = [lambda: i for i in range(3)]` creates a list of 3 lambda functions.\n2. Each lambda captures the variable `i` **by reference**, not by value.\n3. After the list comprehension finishes, `i` is bound to the last value: **2**.\n4. When `[f() for f in fs]` is called, all three lambdas look up `i` at call time, and they all see `i = 2`.\n\n```json\n{\"result\": [2, 2, 2]}\n```",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": null
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 62,
+          "total_tokens": 204,
+          "completion_tokens": 142,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "aliasing",
+      "passed": false,
+      "expected": {
+        "result": [
+          [
+            0,
+            1
+          ],
+          [
+            9
+          ],
+          [
+            0,
+            1
+          ]
+        ]
+      },
+      "seconds": 6.349460707977414,
+      "response": {
+        "id": "chatcmpl-54ec2a95",
+        "object": "chat.completion",
+        "created": 1796442488,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Looking at this step by step:\n\n1. `a = [[0]] * 3` \u2014 This creates a list with 3 references to the **same** inner list `[0]`. So `a` is `[[0], [0], [0]]`, but all three point to the same object.\n\n2. `a[0].append(1)` \u2014 This mutates the shared inner list, so now all three references see `[0, 1]`. `a` is `[[0, 1], [0, 1], [0, 1]]`.\n\n3. `a[1] = [9]` \u2014 This **rebinds** index 1 to a new list `[9]`. This does NOT affect the other references. Now `a` is `[[0, 1], [9], [0, 1]]`.\n\n4. `print(a)` outputs: `[[0, 1], [9], [0, 1]]`\n\n```json\n{\"result\": [\"[[0, 1], [9], [0, 1]]\"]}\n```",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": null
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 69,
+          "total_tokens": 306,
+          "completion_tokens": 237,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "lru",
+      "passed": false,
+      "expected": {
+        "keys": [
+          "A",
+          "D"
+        ],
+        "A": 4
+      },
+      "seconds": 8.8778556669713,
+      "response": {
+        "id": "chatcmpl-bcb4b977",
+        "object": "chat.completion",
+        "created": 1796442494,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Looking at each operation step by step with a capacity-2 LRU cache:\n\n1. **put(A,1)** \u2192 Cache: `{A:1}` (LRU\u2192MRU: A)\n2. **put(B,2)** \u2192 Cache: `{A:1, B:2}` (LRU\u2192MRU: A, B)\n3. **get(A)** \u2192 A is accessed, moves to MRU. Cache: `{B:2, A:1}` (LRU\u2192MRU: B, A)\n4. **put(C,3)** \u2192 Cache is full (capacity 2). Evict LRU key **B**. Cache: `{A:1, C:3}` (LRU\u2192MRU: A, C)\n5. **put(A,4)** \u2192 A already exists, update value. A moves to MRU. Cache: `{C:3, A:4}` (LRU\u2192MRU: C, A)\n6. **get(B)** \u2192 B is **not** in cache (evicted in step 4). Returns null. Cache unchanged: `{C:3, A:4}`\n7. **put(D,5)** \u2192 Cache is full. Evict LRU key **C**. Cache: `{A:4, D:5}` (LRU\u2192MRU: A, D)\n\n**Final state:**\n- Keys least-to-most recently used: A, D\n- Value of A: 4\n\n```json\n{\"keys\": [\"A\", \"D\"], \"A\": 4}\n```",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": null
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 92,
+          "total_tokens": 427,
+          "completion_tokens": 335,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "binary_search",
+      "passed": false,
+      "expected": {
+        "replacement": "lo = mid + 1",
+        "result": 1
+      },
+      "seconds": 0.808809999958612,
+      "response": {
+        "id": "chatcmpl-884fcca9",
+        "object": "chat.completion",
+        "created": 1796442503,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "```json\n{\"replacement\": \"lo = mid + 1\", \"result\": 1}\n```",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": null
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 123,
+          "total_tokens": 146,
+          "completion_tokens": 23,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "sql_null",
+      "passed": false,
+      "expected": {
+        "not_in": 0,
+        "not_exists": 2
+      },
+      "seconds": 7.059529750025831,
+      "response": {
+        "id": "chatcmpl-7cefc3f7",
+        "object": "chat.completion",
+        "created": 1796442504,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "```json\n{\"not_in\": 0, \"not_exists\": 0}\n```\n\n**Reasoning:**\n\n- **Table A:** id = 1, 2, 3\n- **Table B:** id = 2, NULL\n\n**Query 1 (`NOT IN`):** The subquery returns `{2, NULL}`. Because of the NULL, SQL three-valued logic makes every `NOT IN` comparison evaluate to UNKNOWN (never TRUE). For example, `1 NOT IN (2, NULL)` expands to `1\u22602 AND 1\u2260NULL` \u2192 `TRUE AND UNKNOWN` \u2192 `UNKNOWN`. Since no row yields TRUE, **0 rows** are returned.\n\n**Query 2 (`NOT EXISTS`):** The correlated subquery checks for a matching `B.id = A.id`. For each row in A, a match is found (1\u2192no match? actually 1 has no match in B, but wait\u2014let me re-check).\n\n- A.id=1: no B row has id=1 \u2192 NOT EXISTS is TRUE \u2192 row returned\n- A.id=2: B has id=2 \u2192 NOT EXISTS is FALSE \u2192 row excluded\n- A.id=3: no B row has id=3 \u2192 NOT EXISTS is TRUE \u2192 row returned\n\nCorrection:\n\n```json\n{\"not_in\": 0, \"not_exists\": 2}\n```",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": null
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 107,
+          "total_tokens": 398,
+          "completion_tokens": 291,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "deployment",
+      "passed": false,
+      "expected": {
+        "replacement_can_schedule": false,
+        "readiness_restarts_container": false
+      },
+      "seconds": 5.855339125031605,
+      "response": {
+        "id": "chatcmpl-2dc16908",
+        "object": "chat.completion",
+        "created": 1796442511,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "```json\n{\n  \"replacement_can_schedule\": false,\n  \"readiness_restarts_container\": false\n}\n```\n\n**Reasoning:**\n\n1. **`replacement_can_schedule: false`** \u2014 With `maxSurge=1`, Kubernetes creates the new pod *before* terminating the old one. The new pod requires 1 GPU, but the only eligible node has its single allocatable GPU already occupied by the existing pod. There is no free GPU for the surge pod, so it remains `Pending`. The old pod is never terminated (because `maxUnavailable=0` forbids it), creating a deadlock. The replacement **cannot** schedule without the old GPU being freed first.\n\n2. **`readiness_restarts_container: false`** \u2014 A failed **readiness** probe only removes the pod from the Service's endpoint list (traffic routing). It does **not** restart the container. Only a failed **liveness** probe triggers a container restart (kubelet kills and re-creates it). Readiness and liveness are distinct mechanisms.",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": null
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 105,
+          "total_tokens": 326,
+          "completion_tokens": 221,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "intervals",
+      "passed": false,
+      "expected": {
+        "intervals": [
+          [
+            1,
+            4
+          ],
+          [
+            4,
+            5
+          ],
+          [
+            5,
+            6
+          ],
+          [
+            8,
+            12
+          ]
+        ]
+      },
+      "seconds": 7.193214208004065,
+      "response": {
+        "id": "chatcmpl-c8a3ccb5",
+        "object": "chat.completion",
+        "created": 1796442517,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "**Reasoning:**\n\n1. **Sort** intervals by start: `[1,4], [2,3], [4,5], [5,6], [8,10], [9,12]`\n\n2. **Merge** only when intervals *overlap* (i.e., `next.start < current.end`), not when they merely touch (`next.start == current.end`):\n\n| Step | Current | Next | Overlap? | Action |\n|------|---------|------|----------|--------|\n| 1 | `[1,4]` | `[2,3]` | 2 < 4 \u2705 | Merge \u2192 `[1,4]` |\n| 2 | `[1,4]` | `[4,5]` | 4 < 4 \u274c (touch only) | Keep separate |\n| 3 | `[4,5]` | `[5,6]` | 5 < 5 \u274c (touch only) | Keep separate |\n| 4 | `[5,6]` | `[8,10]` | 8 < 6 \u274c | New interval |\n| 5 | `[8,10]` | `[9,12]` | 9 < 10 \u2705 | Merge \u2192 `[8,12]` |\n\n**Result:**\n\n```json\n{\"intervals\": [[1, 4], [4, 5], [5, 6], [8, 12]]}\n```",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": null
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 77,
+          "total_tokens": 401,
+          "completion_tokens": 324,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "retry",
+      "passed": false,
+      "expected": {
+        "success_probability": 0.875,
+        "expected_attempts": 1.75
+      },
+      "seconds": 5.1416634999914095,
+      "response": {
+        "id": "chatcmpl-01397a00",
+        "object": "chat.completion",
+        "created": 1796442524,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Looking at this problem, I need to find the probability of eventual success within 3 attempts and the expected number of attempts used.\n\n**Setup:** Each attempt succeeds independently with probability p = 0.5. We stop on the first success or after 3 attempts.\n\n**Success Probability:**\nThe only way to fail is to fail all 3 attempts:\nP(fail) = (0.5)\u00b3 = 0.125\nP(success) = 1 \u2212 0.125 = **0.875**\n\n**Expected Attempts:**\n- Attempt 1 used with probability 1\n- Attempt 2 used only if attempt 1 fails: probability 0.5\n- Attempt 3 used only if attempts 1 & 2 fail: probability 0.25\n\nE[attempts] = 1 + 0.5 + 0.25 = **1.75**\n\n```json\n{\"success_probability\": 0.875, \"expected_attempts\": 1.75}\n```",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": null
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 66,
+          "total_tokens": 290,
+          "completion_tokens": 224,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    }
+  ]
+}

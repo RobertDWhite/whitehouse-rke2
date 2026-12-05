@@ -1,0 +1,60 @@
+{
+  "label": "qwen36-single",
+  "concurrency": 1,
+  "warmup": {
+    "prompt": "warmup",
+    "label": "qwen36-single",
+    "concurrency": 1,
+    "prompt_tokens": 25,
+    "output_tokens": 512,
+    "ttft_seconds": 0.11406091705430299,
+    "elapsed_seconds": 4.448493208037689,
+    "decode_tokens_per_second": 117.93799269641116,
+    "end_to_end_tokens_per_second": 115.09515156163461,
+    "finish_reason": "length",
+    "response": "A **Binary Search Tree (BST)** is a specialized data structure based on binary trees, where each node has at most two children, referred to as the left child and the right child. It is defined by a specific ordering property that makes searching, inserting, and deleting elements efficient.\n\n### Core Property\nFor any given node:\n- All values in the **left subtree** are **less than** the node\u2019s value.\n- All values in the **right subtree** are **greater than** the node\u2019s value.\n- Both left and right subtrees must also be binary search trees.\n\nThis property allows for **O(log n)** average-case time complexity for most operations, assuming the tree is balanced.\n\n---\n\n### Key Operations\n\n1. **Search**\n   - Start at the root.\n   - If the target value equals the current node\u2019s value, return the node.\n   - If the target is less, move to the left child.\n   - If the target is greater, move to the right child.\n   - Repeat until the value is found or a null pointer is reached.\n\n2. **Insertion**\n   - Begin at the root and traverse down the tree using the same logic as search.\n   - When a null position is reached, insert the new node there.\n   - The new node is always added as a leaf to maintain the BST property.\n\n3. **Deletion**\n   Deletion is the most complex operation and involves three cases:\n   - **Case 1: Node is a leaf** (no children). Simply remove the node.\n   - **Case 2: Node has one child**. Replace the node with its child.\n   - **Case 3: Node has two children**. Find the **in-order successor** (the smallest value in the right subtree) or the **in-order predecessor** (the largest value in the left subtree), copy its value to the node to be deleted, and then delete the successor/predecessor node (which will fall into Case 1 or 2).\n\n---\n\n### Advantages and Limitations\n- **Advantages**: Efficient for dynamic datasets where frequent insertions and deletions occur. In-order traversal yields sorted data.\n- **Limitations**: Performance degrades to **O(n)** in the worst case if the tree becomes unbalanced (e.g., inserting sorted data creates a linked-list-like structure). To mitigate this, self-balancing variants like **"
+  },
+  "results": [
+    {
+      "prompt": "coding",
+      "label": "qwen36-single",
+      "concurrency": 1,
+      "prompt_tokens": 62,
+      "output_tokens": 512,
+      "ttft_seconds": 0.09347474999958649,
+      "elapsed_seconds": 4.33535154099809,
+      "decode_tokens_per_second": 120.55233140281665,
+      "end_to_end_tokens_per_second": 118.09884277161218,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation in Python\n\nThe Least Recently Used (LRU) cache is a fundamental data structure in computer science, widely used in operating systems, web browsers, and database management systems. Its primary purpose is to maintain a fixed-size cache where the least recently accessed items are evicted when the cache reaches its capacity. This implementation uses a combination of a doubly linked list and a hash map to achieve O(1) time complexity for both `get` and `put` operations.\n\n## Implementation\n\n```python\nfrom typing import Optional, Tuple\n\nclass Node:\n    \"\"\"Doubly linked list node to store key-value pairs.\"\"\"\n    def __init__(self, key: int, value: int):\n        self.key = key\n        self.value = value\n        self.prev: Optional['Node'] = None\n        self.next: Optional['Node'] = None\n\nclass LRUCache:\n    \"\"\"\n    LRU Cache implementation with O(1) get and put operations.\n    \n    Invariants:\n    1. The doubly linked list maintains access order: most recently used \n       items are at the tail, least recently used at the head.\n    2. The hash map (self.cache) maps keys to nodes for O(1) lookup.\n    3. The size of the cache never exceeds the specified capacity.\n    4. When capacity is reached, the least recently used item (head.next) \n       is evicted before adding new items.\n    \"\"\"\n    \n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be positive\")\n        self.capacity = capacity\n        self.cache: dict[int, Node] = {}\n        \n        # Sentinel nodes to simplify edge cases\n        self.head: Node = Node(0, 0)  # Dummy head\n        self.tail: Node = Node(0, 0)  # Dummy tail\n        self.head.next = self.tail\n        self.tail.prev = self.head\n        self.size: int = 0\n    \n    def _add_to_tail(self, node: Node) -> None:\n        \"\"\"Add a node just before the tail (most recently used position).\"\"\"\n        prev_node = self.tail.prev\n        prev_node.next = node\n        node.prev = prev_node\n        node.next = self.tail\n        self.tail.prev = node\n    \n    def _remove_node(self, node"
+    },
+    {
+      "prompt": "operations",
+      "label": "qwen36-single",
+      "concurrency": 1,
+      "prompt_tokens": 55,
+      "output_tokens": 512,
+      "ttft_seconds": 0.12531708303140476,
+      "elapsed_seconds": 5.680277791048866,
+      "decode_tokens_per_second": 92.01988878731619,
+      "end_to_end_tokens_per_second": 90.13643677899404,
+      "finish_reason": "length",
+      "response": "In a Kubernetes rolling deployment of a stateful inference service, the interplay between resource management and lifecycle signals is critical to maintaining low latency and preventing data corruption. Unlike stateless web services, inference models often require significant memory and CPU to load, and they may hold in-memory caches or pending requests that must be drained before termination.\n\nResource **requests** and **limits** define the Quality of Service (QoS) class. For an inference service, setting high requests ensures the scheduler places the pod on nodes with sufficient capacity, preventing \"noisy neighbor\" issues where other containers starve the model of CPU cycles, leading to latency spikes. Limits act as a safety net against runaway processes, but they must be set generously enough to accommodate peak inference loads. If limits are too tight, the kernel\u2019s OOM killer may terminate the pod unexpectedly, bypassing graceful shutdown procedures entirely.\n\nThe **rolling update** strategy relies on the **readiness probe** to control traffic flow. During an update, Kubernetes creates new pods while terminating old ones. The readiness probe ensures that a new pod only receives traffic once it has fully loaded the model and is ready to serve. Conversely, when an old pod is marked for termination, it is immediately removed from the Service\u2019s endpoint list. However, removing it from the load balancer does not stop existing connections. This is where **graceful shutdown** becomes vital.\n\nWhen a pod receives a `SIGTERM` signal, Kubernetes waits for the `terminationGracePeriodSeconds` (default 30s). During this window, the application must finish processing in-flight requests. If the application ignores `SIGTERM` or fails to stop listening for new connections quickly, it may drop active requests or return errors, causing client-side timeouts.\n\n### Concrete Example\n\nConsider a PyTorch-based inference service. The deployment manifest might look like this:\n\n```yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: inference-service\nspec:\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxSurge: 25%\n      maxUnavailable: 25%\n  template:\n    spec:\n      terminationGracePeriodSeconds: 60\n      containers:\n      - name: model-server\n        image: my-inference-model:v2\n        resources:\n          requests:\n            memory: \"8Gi\"\n            cpu: \"4\"\n          limits:\n            memory: \"10"
+    },
+    {
+      "prompt": "reasoning",
+      "label": "qwen36-single",
+      "concurrency": 1,
+      "prompt_tokens": 66,
+      "output_tokens": 512,
+      "ttft_seconds": 0.14792000001762062,
+      "elapsed_seconds": 5.708459416986443,
+      "decode_tokens_per_second": 91.9191047371034,
+      "end_to_end_tokens_per_second": 89.69144958383364,
+      "finish_reason": "length",
+      "response": "Designing a fair benchmark for local language model (LLM) inference servers requires isolating specific performance metrics while maintaining strict control over variables. The goal is to compare two servers\u2014let\u2019s call them Server A and Server B\u2014running the same model architecture and weights, ensuring that differences in results stem from the inference engine\u2019s efficiency rather than model variance.\n\n**Separating Core Components**\n\nTo achieve a holistic comparison, the benchmark must decouple five distinct phases: input processing, output generation, concurrency, caching, and answer quality.\n\n1.  **Input Processing (Pre-processing):** This phase involves tokenizing the prompt and preparing the context window. To measure this accurately, the benchmark should use a fixed set of prompts with varying lengths (short, medium, long). The metric here is \"Time to First Token\" (TTFT) minus the network latency, or more precisely, the time between sending the request and the server beginning computation. It is crucial to ensure both servers use identical tokenizer configurations to avoid discrepancies in token counts.\n\n2.  **Output Generation (Inference):** This is the core computational load. The primary metric is \"Tokens Per Second\" (TPS) and \"Time to Last Token\" (TTLT). To isolate generation speed, the benchmark should use prompts that require long outputs (e.g., generating a full Python function or a detailed explanation). The server\u2019s ability to maintain consistent TPS throughout the generation, rather than just at the start, is a key differentiator.\n\n3.  **Concurrency:** Real-world coding assistants handle multiple users. The benchmark must simulate concurrent requests using a load generator (like `locust` or `k6`). The key metric is \"Throughput under Load.\" Start with a single request, then incrementally increase the number of simultaneous requests until latency spikes or errors occur. The point where the average response time exceeds a defined threshold (e.g., 2 seconds) indicates the server\u2019s saturation point. This reveals how well each server handles queue management and resource allocation.\n\n4.  **Caching:** Many inference servers implement key-value (KV) cache reuse for repeated prompts. To test this, the benchmark should include a \"repetition phase\" where the same or highly similar prompts are sent repeatedly. The metric is the reduction in TTFT and TPS in subsequent requests compared to the first. This tests the efficiency of the cache implementation and memory management.\n\n5.  **Answer Quality:** Performance is useless if the code is incorrect. Quality must be measured independently of"
+    }
+  ],
+  "wall_seconds": 15.724142374994699,
+  "aggregate_end_to_end_tokens_per_second": 97.68418291878497
+}

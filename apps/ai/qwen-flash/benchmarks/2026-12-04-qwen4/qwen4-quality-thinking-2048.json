@@ -1,0 +1,440 @@
+{
+  "model": "qwen4-35b-a3b",
+  "thinking": true,
+  "max_tokens": 2048,
+  "results": [
+    {
+      "case": "closure",
+      "passed": true,
+      "expected": {
+        "result": [
+          2,
+          2,
+          2
+        ]
+      },
+      "seconds": 3.528200375032611,
+      "response": {
+        "id": "chatcmpl-52c5d47a",
+        "object": "chat.completion",
+        "created": 1796442529,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"result\": [2, 2, 2]}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "The classic closure gotcha: `lambda: i` captures `i` by reference (late binding). After the loop, `i` is 2. So all lambdas return 2.\n\nWait, but careful: in a list comprehension, `i` is scoped to the comprehension, but the lambda still closes over the comprehension's scope variable `i`, which after the comprehension finishes is 2.\n\nSo output: [2, 2, 2].\n\nJSON: {\"result\": [2, 2, 2]}\n\nThe question says \"Return JSON {\"result\": [...]} only.\" So result is the printed list."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 61,
+          "total_tokens": 207,
+          "completion_tokens": 146,
+          "completion_tokens_details": {
+            "reasoning_tokens": 132
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "aliasing",
+      "passed": true,
+      "expected": {
+        "result": [
+          [
+            0,
+            1
+          ],
+          [
+            9
+          ],
+          [
+            0,
+            1
+          ]
+        ]
+      },
+      "seconds": 3.2636524999979883,
+      "response": {
+        "id": "chatcmpl-96fb396e",
+        "object": "chat.completion",
+        "created": 1796442533,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"result\": [[0, 1], [9], [0, 1]]}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "a = [[0]] * 3 \u2192 three references to the same list [0].\na[0].append(1) \u2192 the shared list becomes [0, 1]. So a = [[0,1], [0,1], [0,1]].\na[1] = [9] \u2192 replaces the second reference with a new list [9]. So a = [[0,1], [9], [0,1]].\n\nPrint: [[0, 1], [9], [0, 1]]\n\nJSON result: presumably list of lists."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 68,
+          "total_tokens": 209,
+          "completion_tokens": 141,
+          "completion_tokens_details": {
+            "reasoning_tokens": 120
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "lru",
+      "passed": true,
+      "expected": {
+        "keys": [
+          "A",
+          "D"
+        ],
+        "A": 4
+      },
+      "seconds": 4.667070084018633,
+      "response": {
+        "id": "chatcmpl-8486aa5b",
+        "object": "chat.completion",
+        "created": 1796442536,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"keys\":[\"A\",\"D\"],\"A\":4}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We need answer JSON only. Need compute LRU capacity 2.\n\nStart empty. put(A,1): [A] (LRU->MRU: A)\nput(B,2): A,B\nget(A): access A -> B,A (B least, A most)\nput(C,3): capacity 2, evict LRU B. Insert C -> A,C (A least, C most)\nput(A,4): update A value 4, access A -> C,A (C least, A most)\nget(B): B not present (evicted). No change.\nput(D,5): evict LRU C. Insert D -> A,D (A least, D most)\nFinal keys least-to-most: [\"A\",\"D\"], A value 4.\nNeed JSON only."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 91,
+          "total_tokens": 275,
+          "completion_tokens": 184,
+          "completion_tokens_details": {
+            "reasoning_tokens": 171
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "binary_search",
+      "passed": true,
+      "expected": {
+        "replacement": "lo = mid + 1",
+        "result": 1
+      },
+      "seconds": 4.4328865419956855,
+      "response": {
+        "id": "chatcmpl-3a332cbb",
+        "object": "chat.completion",
+        "created": 1796442541,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"replacement\": \"lo = mid + 1\", \"result\": 1}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "The bug: `lo = mid` should be `lo = mid + 1`. Let's verify with a=[1,2,2,4], x=2.\n\nCorrect lower_bound: first index where a[i] >= x. For x=2, that's index 1.\n\nLet's trace the fixed version: lo=0, hi=4.\n- mid = 2, a[2]=2, not < 2, so hi=2.\n- lo=0, hi=2, mid=1, a[1]=2, not <2, hi=1.\n- lo=0, hi=1, mid=0, a[0]=1 < 2, lo=1.\n- lo=1, hi=1, loop ends. Result 1. Correct.\n\nSo result = 1.\n\nJSON only."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 122,
+          "total_tokens": 326,
+          "completion_tokens": 204,
+          "completion_tokens_details": {
+            "reasoning_tokens": 185
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "sql_null",
+      "passed": true,
+      "expected": {
+        "not_in": 0,
+        "not_exists": 2
+      },
+      "seconds": 4.420829207985662,
+      "response": {
+        "id": "chatcmpl-823a2c07",
+        "object": "chat.completion",
+        "created": 1796442545,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"not_in\": 0, \"not_exists\": 2}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We need to compute NOT IN with NULL in subquery.\n\nA = {1,2,3}, B = {2, NULL}.\n\nNOT IN: id NOT IN (2, NULL). For id=1: 1<>2 is TRUE, 1<>NULL is UNKNOWN \u2192 TRUE AND UNKNOWN = UNKNOWN \u2192 not TRUE, so row excluded. Similarly for 2 and 3. So NOT IN returns 0 rows.\n\nNOT EXISTS: for each A row, check if exists B row with B.id = A.id. For id=1: no match (NULL doesn't match) \u2192 NOT EXISTS true \u2192 included. id=2: matches \u2192 excluded. id=3: no match \u2192 included. So 2 rows.\n\nAnswer: {\"not_in\": 0, \"not_exists\": 2}\n\nJSON only."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 106,
+          "total_tokens": 295,
+          "completion_tokens": 189,
+          "completion_tokens_details": {
+            "reasoning_tokens": 173
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "deployment",
+      "passed": true,
+      "expected": {
+        "replacement_can_schedule": false,
+        "readiness_restarts_container": false
+      },
+      "seconds": 4.364948083006311,
+      "response": {
+        "id": "chatcmpl-81763d1a",
+        "object": "chat.completion",
+        "created": 1796442549,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"replacement_can_schedule\": false, \"readiness_restarts_container\": false}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We need answer JSON only. Need reason. Deployment rolling update with replicas=1 maxSurge=1 maxUnavailable=0. Only eligible node has exactly one allocatable GPU occupied by existing pod. Each pod requests one GPU. Can replacement schedule without freeing old GPU? With maxSurge=1, maxUnavailable=0, during update new pod created before old removed. Scheduler needs resources for new pod. Node has 1 GPU allocatable, existing pod occupies it. No free GPU. Replacement cannot schedule without freeing old GPU. So replacement_can_schedule false. Readiness probe failed itself restarts container? Kubernetes readiness probe failure does not restart container; it marks pod not ready and removes from service endpoints. Liveness probe failure triggers restart. So false. JSON only."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 104,
+          "total_tokens": 277,
+          "completion_tokens": 173,
+          "completion_tokens_details": {
+            "reasoning_tokens": 155
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "intervals",
+      "passed": true,
+      "expected": {
+        "intervals": [
+          [
+            1,
+            4
+          ],
+          [
+            4,
+            5
+          ],
+          [
+            5,
+            6
+          ],
+          [
+            8,
+            12
+          ]
+        ]
+      },
+      "seconds": 7.721170625009108,
+      "response": {
+        "id": "chatcmpl-9677358b",
+        "object": "chat.completion",
+        "created": 1796442554,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"intervals\": [[1,4],[4,5],[5,6],[8,12]]}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We need to merge overlapping half-open intervals, but NOT merge intervals that only touch (i.e., [1,4) and [4,5) touch at 4 but don't overlap, so they should not be merged).\n\nInput: [[1,4],[4,5],[2,3],[8,10],[9,12],[5,6]]\n\nSort by start: [1,4],[2,3],[4,5],[5,6],[8,10],[9,12]\n\nMerge with strict overlap condition: intervals overlap if a.start < b.end and b.start < a.end.\n\n- [1,4] and [2,3]: 2 < 4 and 1 < 3 \u2192 overlap \u2192 merge to [1,4].\n- [1,4] and [4,5]: 4 < 4 false \u2192 no overlap \u2192 separate.\n- [4,5] and [5,6]: 5 < 5 false \u2192 no overlap \u2192 separate.\n- [8,10] and [9,12]: 9 < 10 and 8 < 12 \u2192 overlap \u2192 merge to [8,12].\n\nResult: [[1,4],[4,5],[5,6],[8,12]]\n\nSorted order: [1,4],[4,5],[5,6],[8,12]."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 76,
+          "total_tokens": 398,
+          "completion_tokens": 322,
+          "completion_tokens_details": {
+            "reasoning_tokens": 297
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "retry",
+      "passed": true,
+      "expected": {
+        "success_probability": 0.875,
+        "expected_attempts": 1.75
+      },
+      "seconds": 4.281639583001379,
+      "response": {
+        "id": "chatcmpl-33fc0b55",
+        "object": "chat.completion",
+        "created": 1796442561,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"success_probability\": 0.875, \"expected_attempts\": 1.75}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We need probability of success within at most 3 attempts, each attempt succeeds independently with p=0.5.\n\nSuccess probability = 1 - 0.5^3 = 1 - 0.125 = 0.875.\n\nExpected attempts: E[N] where N = min(attempts until success, 3).\nP(N=1) = 0.5, P(N=2) = 0.25, P(N=3) = 0.25 (either success on 3rd or fail all three).\nE = 1(0.5) + 2(0.25) + 3(0.25) = 0.5 + 0.5 + 0.75 = 1.75.\n\nReturn JSON only."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 65,
+          "total_tokens": 264,
+          "completion_tokens": 199,
+          "completion_tokens_details": {
+            "reasoning_tokens": 176
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-e7db88ba",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    }
+  ]
+}
