@@ -4,3 +4,14 @@ namespace: synology-csi
 resources:
   - https://raw.githubusercontent.com/SynologyOpenSource/synology-csi/v1.3.1/deploy/kubernetes/v1.20/snapshotter/snapshotter.yaml
   - 61-volumesnapshotclass.yaml
+patches:
+  # The controller and snapshotter only talk to DSM's HTTPS API and the
+  # Kubernetes API, so they don't need the host network. Off it, they can
+  # run in the Linkerd mesh.
+  - target:
+      kind: StatefulSet
+      name: synology-csi-snapshotter
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/hostNetwork
+        value: false
