@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.10
+# syntax=docker/dockerfile:1.29
 # Keystone all-in-one (virtual AI Key + Find Anything PostgreSQL), rebuilt from the
 # pinned upstream v0.1.7 commit with PostgreSQL 18 instead of 17. PostgreSQL 17 forces
 # one ECDH curve (prime256v1) through ssl_ecdh_curve; 18's ssl_groups accepts the
