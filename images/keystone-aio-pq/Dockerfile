@@ -9,7 +9,7 @@ FROM scratch AS src
 # seeARMS/keystone tag v0.1.7
 ADD https://github.com/seeARMS/keystone.git#05c5de70e377ec29c6b3874b0ec3a1b478966fbf /
 
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 # PGDG signing key: B97B 0AFC AA1A 47F0 44F2  44A0 7FCC 7D46 ACCC 4CF8
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
