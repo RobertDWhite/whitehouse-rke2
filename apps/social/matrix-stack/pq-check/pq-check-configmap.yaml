@@ -1,0 +1,81 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: matrix-pq-check
+  namespace: matrix
+data:
+  pq_check.py: |
+    """Check that Matrix traffic still negotiates post-quantum TLS key exchange.
+
+    Runs inside the pinned Synapse image, so it exercises the same Twisted,
+    pyOpenSSL and bundled OpenSSL that Synapse uses for outbound federation.
+    The context comes from Twisted's CertificateOptions, which is what
+    Synapse's FederationPolicyForHTTPS wraps; a Twisted change that pins the
+    ECDH curve list would show up here.
+
+    REQUIRED hosts must negotiate the PQ group or the job exits 1, which fires
+    CronJobIterationFailed / CronJobNotSucceedingIn24h. INFO hosts are remote
+    servers we don't control; a classical result there is logged only.
+    """
+    import socket
+    import sys
+
+    import cryptography
+    import OpenSSL
+    from cryptography.hazmat.backends.openssl.backend import backend
+    from OpenSSL import SSL
+    from twisted.internet.ssl import CertificateOptions, TLSVersion
+
+    PQ_GROUP = "X25519MLKEM768"
+    # Our own edge: client-server API, server_name delegation, web client.
+    REQUIRED = ["matrix.white.fm", "white.fm", "element.white.fm"]
+    # Busiest federation peer: proves outbound federation offers ML-KEM.
+    INFO = ["matrix-federation.matrix.org", "matrix.org"]
+
+    lib = OpenSSL._util.lib
+    ffi = OpenSSL._util.ffi
+
+
+    def negotiated_group(host: str) -> tuple[str, str]:
+        ctx = CertificateOptions(
+            insecurelyLowerMinimumTo=TLSVersion.TLSv1_2
+        ).getContext()
+        sock = socket.create_connection((host, 443), timeout=15)
+        sock.settimeout(None)  # pyOpenSSL needs a blocking socket here
+        try:
+            conn = SSL.Connection(ctx, sock)
+            conn.set_tlsext_host_name(host.encode())
+            conn.set_connect_state()
+            conn.do_handshake()
+            ptr = lib.SSL_get0_group_name(conn._ssl)
+            group = ffi.string(ptr).decode() if ptr != ffi.NULL else "unknown"
+            return conn.get_protocol_version_name(), group
+        finally:
+            sock.close()
+
+
+    def main() -> int:
+        print(
+            f"pyOpenSSL {OpenSSL.__version__} | cryptography {cryptography.__version__}"
+            f" | {backend.openssl_version_text()}"
+        )
+        failed = []
+        for host in REQUIRED + INFO:
+            try:
+                proto, group = negotiated_group(host)
+            except Exception as exc:  # noqa: BLE001 - report and continue
+                proto, group = "error", f"{type(exc).__name__}: {exc}"
+            ok = group == PQ_GROUP
+            kind = "required" if host in REQUIRED else "info"
+            print(f"{'PASS' if ok else 'FAIL' if kind == 'required' else 'WARN'}"
+                  f" {kind:8} {host}: {proto} {group}")
+            if kind == "required" and not ok:
+                failed.append(host)
+        if failed:
+            print(f"PQ key exchange missing for: {', '.join(failed)}")
+            return 1
+        print("all required hosts negotiated", PQ_GROUP)
+        return 0
+
+
+    sys.exit(main())

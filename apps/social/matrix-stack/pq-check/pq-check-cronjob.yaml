@@ -1,0 +1,61 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: matrix-pq-check
+  namespace: matrix
+spec:
+  # Daily: confirm Matrix TLS still negotiates X25519MLKEM768 (see
+  # ../README.md). Uses the same pinned Synapse image as the homeserver, so a
+  # Synapse/Twisted/OpenSSL bump that drops ML-KEM fails here. A failure fires
+  # the generic CronJobIterationFailed alert; a stuck job fires
+  # CronJobNotSucceedingIn24h.
+  schedule: "41 7 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: matrix-pq-check
+            velero.io/exclude-from-backup: "true"
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/arch
+                        operator: In
+                        values: [amd64]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 991
+            runAsGroup: 991
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pq-check
+              image: matrixdotorg/synapse
+              command: [python, /check/pq_check.py]
+              resources:
+                requests: {cpu: 20m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: check
+                  mountPath: /check
+                  readOnly: true
+          volumes:
+            - name: check
+              configMap:
+                name: matrix-pq-check
