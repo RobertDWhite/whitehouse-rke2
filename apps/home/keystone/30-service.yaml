@@ -1,5 +1,5 @@
-# Protect expects the AI Key's adoption API (8080) and Find Anything's PostgreSQL (5432)
-# on the address Keystone advertises. Local keeps Protect's real source IP, which both
+# Protect expects the AI Key's adoption API (8080), the AI Port's (443) and Find Anything's
+# PostgreSQL (5432) on the address Keystone advertises. Local keeps Protect's real source IP, which both
 # authorize. cluster-only-pool never announces from rke2-node-50, which can't answer
 # Protect's VLAN.
 apiVersion: v1
@@ -19,6 +19,10 @@ spec:
     - name: aikey-mgmt
       port: 8080
       targetPort: aikey-mgmt
+      protocol: TCP
+    - name: aiport-mgmt
+      port: 443
+      targetPort: aiport-mgmt
       protocol: TCP
     - name: postgres
       port: 5432
