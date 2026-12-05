@@ -21,11 +21,21 @@ device:
   sync_postgres_password: true
   advertise_ip: 10.99.5.61          # keystone-lb; otherwise Keystone advertises the pod IP
 
-# Off on purpose: for paired UniFi cameras the AI Port pulls video from Protect over
-# plain RTSP (7447) and Protect's FLV ingest has no TLS listener (7551 refused), so
-# camera video would leave the PQ-encrypted paths. See README.md.
+# Virtual UP AI PORT X (up to 10 HD cameras) for the G3s without on-camera AI.
+# PQ exception (accepted 2026-12-05): the image pulls Protect's restream over RTSPS
+# (7441, classical X25519 TLS; patched from plain 7447), and Protect's FLV ingest on
+# 7550 is plain TCP unless Protect asks for TLS. See README.md.
 aiport:
-  enabled: false
+  enabled: true
+  hostname: keystone-aiport
+  mgmt_port: 443                    # Protect hardcodes 443 for AI Port adoption
+  detector_variant: yolox_m
+  detector_threads: 4
+  detect_fps: 1.0
+  analyze_max_width: 960
+  package_enabled: true
+  audio_vad_enabled: true
+  audio_alarms_enabled: true
 
 vision:
   provider: openai-compatible

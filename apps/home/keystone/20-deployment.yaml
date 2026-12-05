@@ -21,8 +21,9 @@ spec:
         # Protect connects straight to these with its own TLS (PQ, see README.md), and
         # Keystone/PostgreSQL authorize it by source IP, which the proxy would hide.
         config.linkerd.io/skip-inbound-ports: "443,5432,8080"
-        # Controller channels are already end-to-end TLS with pinned leaf certs.
-        config.linkerd.io/skip-outbound-ports: "7442,7443,7444"
+        # Protect channels to non-meshed Protect: control/search/media TLS with pinned leaf
+        # certs, RTSPS restream 7441 and FLV ingest 7550/7551 for the AI Port.
+        config.linkerd.io/skip-outbound-ports: "7441,7442,7443,7444,7550,7551"
     spec:
       affinity:
         nodeAffinity:
@@ -40,6 +41,10 @@ spec:
       securityContext:
         seccompProfile:
           type: RuntimeDefault
+        # The AI Port binds 443 as the keystone user (no file caps under no_new_privs).
+        sysctls:
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "443"
       terminationGracePeriodSeconds: 60
       containers:
         - name: keystone
@@ -66,6 +71,8 @@ spec:
           ports:
             - name: aikey-mgmt
               containerPort: 8080
+            - name: aiport-mgmt
+              containerPort: 443
             - name: postgres
               containerPort: 5432
             - name: discovery
@@ -82,11 +89,12 @@ spec:
               drop: [ALL]
               add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
           resources:
+            # AI Port: one FFmpeg decode + YOLOX-m at 1 fps per paired camera (7 G3s).
             requests:
-              cpu: "1"
-              memory: 3Gi
+              cpu: "3"
+              memory: 5Gi
             limits:
-              memory: 8Gi
+              memory: 12Gi
           # The first start downloads ~2 GB of models before the dashboard answers.
           startupProbe:
             httpGet:

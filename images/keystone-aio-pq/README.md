@@ -15,13 +15,16 @@ Changes from upstream `docker/Dockerfile.aio`:
 - Keystone's own TLS (8080 adoption, controller WebSockets 7442-7444, downloads) uses
   Debian trixie's OpenSSL 3.5 defaults, which put X25519MLKEM768 first. The build fails
   if Python links an OpenSSL older than 3.5.
+- `patches/aiport_rtsps.py`: the AI Port pulls Protect's camera restream over RTSPS
+  (7441) instead of plain RTSP (7447), using the same stream token. Protect's 7441 TLS is
+  classical X25519 (no ML-KEM). The build fails if upstream changes the patched line.
 - No CPU-only/Intel targets; amd64 only.
 
 Build in-cluster (Docker Desktop not required), see the image-build notes in the ops docs:
 
 ```sh
 docker buildx build --builder k8s-builder --platform linux/amd64 \
-  -t registry.internal.white.fm/keystone-aio-pq:0.1.7-2 --push images/keystone-aio-pq
+  -t registry.internal.white.fm/keystone-aio-pq:0.1.7-3 --push images/keystone-aio-pq
 ```
 
 To upgrade, change the commit in the `ADD` line (the tag's peeled commit:
