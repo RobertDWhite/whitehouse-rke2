@@ -23,11 +23,11 @@ spec:
       nodeSelector:
         kubernetes.io/arch: amd64
       securityContext:
-        # Container entrypoint must start as root to chown the data volume
-        # and drop to UID 10000 via gosu. fsGroup ensures the PVC is owned
-        # by the hermes group so secret-bootstrap (running as 10000) can write.
-        fsGroup: 10000
-        fsGroupChangePolicy: OnRootMismatch
+        # No fsGroup: the entrypoint starts as root and fixes ownership of
+        # /opt/data itself (stage2-hook targeted chown) before dropping to
+        # UID 10000. With fsGroup the kubelet re-chowned all ~535k files on
+        # every start, because the entrypoint resets /opt/data to 0700, which
+        # always trips OnRootMismatch. That pass took 20 min to hours.
         # gid 101 = the NAS's DSM `administrators` group. /volume1/Books carries
         # a Synology ACL (mode bits read as 000 over NFSv4) whose only matching
         # entry is group:administrators -- every other Books consumer gets in by
