@@ -40,5 +40,9 @@ go stale.
 - `config.linkerd.io/opaque-ports`: server-speaks-first protocols. SDR rtl_tcp
   1234/1235 and SoapyRemote 55132, plus the defaults set in the control plane values.
 - Not meshed by design: kube-system, cert-manager (it issues the mesh identity),
-  longhorn-system, metallb-system, synology-csi, local-path-storage, and the
-  hostNetwork-only namespaces (homebridge, scrypted, nut).
+  longhorn-system, metallb-system and local-path-storage.
+- hostNetwork pods can't take a proxy, so these stay unmeshed (agreed exceptions):
+  homebridge and scrypted (HomeKit mDNS on the LAN needs the host network), nut
+  (the pods only install NUT onto each node's systemd; UPS traffic is host to
+  host), and the synology-csi node plugin (iSCSI runs from the host). The
+  synology-csi controller and snapshotter are meshed.
