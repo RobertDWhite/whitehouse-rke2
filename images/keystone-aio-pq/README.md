@@ -18,6 +18,8 @@ Changes from upstream `docker/Dockerfile.aio`:
 - `patches/aiport_rtsps.py`: the AI Port pulls Protect's camera restream over RTSPS
   (7441) instead of plain RTSP (7447), using the same stream token. Protect's 7441 TLS is
   classical X25519 (no ML-KEM). The build fails if upstream changes the patched line.
+  Upstreamed as `aiport.restream_tls` in seeARMS/keystone#160. Once it ships, drop the
+  patch and set that option instead.
 - No CPU-only/Intel targets; amd64 only.
 
 Build in-cluster (Docker Desktop not required), see the image-build notes in the ops docs:
