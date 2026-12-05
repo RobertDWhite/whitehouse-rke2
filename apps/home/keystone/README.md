@@ -25,14 +25,19 @@ native face recognition, and license-plate recognition. Image:
 | Browser → Envoy → Keystone dashboard | Envoy TLS, then Linkerd mTLS | X25519MLKEM768 |
 | Model downloads (Hugging Face, GitHub CDN) | TLS | X25519MLKEM768 where offered; github.com itself has no ML-KEM, so its redirects fall back to X25519 |
 | UDP 10001 discovery | plaintext by protocol | none (MAC/IP/model only, adoption-time) |
+| Protect → Keystone 443 (AI Port adoption API) | TLS, Python ssl on OpenSSL 3.5 | X25519MLKEM768 preferred |
+| AI Port camera pull, Keystone ← Protect RTSPS 7441 | TLS (image patch; upstream uses plain RTSP 7447) | **X25519 only**: Protect's RTSP server offers no ML-KEM |
+| AI Port video and detections, Keystone → Protect FLV 7550 | plain TCP unless Protect asks for TLS | **none** |
 
 Certificates are still RSA/ECDSA (Protect pins and checks them). Key exchange is what
 protects recorded traffic from later decryption.
 
-**AI Port stays off.** For paired UniFi cameras it pulls video from Protect over plain
-RTSP (7447), and Protect's FLV ingest has no TLS listener (7551 refused), so camera
-video would leave the encrypted paths. The seven G3 cameras therefore don't get smart
-detections from Keystone.
+**AI Port (PQ exception, accepted 2026-12-05).** The virtual UP AI PORT X gives the G3
+cameras smart detections (person, vehicle, animal, package, smart audio, faces, plates).
+Protect has no post-quantum option on these paths. `images/keystone-aio-pq/patches/aiport_rtsps.py`
+moves the camera pull from plain RTSP 7447 to RTSPS 7441 (same stream token, classical
+TLS). The relay back to Protect's 7550 stays plain TCP unless Protect requests TLS. Pair
+cameras in Protect → UniFi Devices → keystone-aiport (capacity: 10 HD cameras).
 
 ## Adoption (one time)
 
@@ -42,7 +47,32 @@ UNVR is on another VLAN. Use Keystone's unicast announce:
 1. Find Protect's discovery port on the UNVR: `ss -ulpn | grep unifi-protect`
    (needs SSH to the console).
 2. `kubectl -n keystone exec deploy/keystone -- setpriv --reuid=keystone --regid=keystone --init-groups keystone announce -c /config/config.yaml --port <PORT>`
-3. Adopt "keystone" in Protect → UniFi Devices. Protect rotates the factory
+   Without SSH, send the same packet to every ephemeral port instead (~28k packets, ~12 s;
+   other services drop it). This is how it was adopted:
+
+   ```sh
+   kubectl -n keystone exec -i deploy/keystone -c keystone -- setpriv --reuid=keystone \
+     --regid=keystone --init-groups python3 - <<'PY'
+   import socket, time
+   from keystone.config import load_config
+   from keystone.cli import _read_persisted_device_state
+   from keystone.discovery import build_discovery_response
+   cfg = load_config("/config/config.yaml")
+   s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+   for state, dev, ip in ((cfg.state_dir, cfg.device, cfg.device.advertise_ip),
+                          (cfg.state_dir / "aiport", cfg.aiport, cfg.effective_aiport_advertise_ip)):
+       if not getattr(dev, "enabled", True) or not (state / "device-state.json").exists():
+           continue
+       mac, adopted = _read_persisted_device_state(state, dev.mac)
+       info = {"mac": mac, "type": dev.model, "sysid": dev.sysid, "version": dev.firmware_version, "uptime": 1}
+       pkt = build_discovery_response(info, ip=ip, hostname=dev.hostname, adopted=adopted)
+       for port in range(32768, 61000):
+           s.sendto(pkt, (cfg.controller.host, port))
+           if port % 50 == 0:
+               time.sleep(0.02)
+   PY
+   ```
+3. Adopt "keystone" (AI Key) and "keystone-aiport" (AI Port) in Protect → UniFi Devices. Protect rotates the factory
    `ubnt`/`ubnt` login, and Keystone syncs the new password into PostgreSQL.
 
 After adoption Keystone reconnects over TCP; discovery isn't needed again unless the

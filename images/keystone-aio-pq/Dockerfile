@@ -41,7 +41,9 @@ WORKDIR /app
 COPY --from=src /pyproject.toml /LICENSE /NOTICE /README.md /config.example.yaml ./
 COPY --from=src /src/ ./src/
 COPY --from=src /docker/init-protect-db.sql /docker/aio-entrypoint.sh ./docker/
-RUN pip install --no-cache-dir ".[mqtt]"
+COPY patches/aiport_rtsps.py /tmp/aiport_rtsps.py
+RUN python3 /tmp/aiport_rtsps.py src/keystone/aiport.py && rm /tmp/aiport_rtsps.py \
+    && pip install --no-cache-dir ".[mqtt]"
 
 # The entrypoint starts PostgreSQL as `postgres -D "$PGDATA"`; this wrapper comes first
 # on PATH and pins the listener to X25519MLKEM768 over TLS 1.3. initdb and pg_ctl find
