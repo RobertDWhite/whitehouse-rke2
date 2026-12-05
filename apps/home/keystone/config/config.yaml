@@ -57,6 +57,26 @@ faces:
 lpr:
   enabled: true                     # Native Protect Known Vehicles
 
+# Native Protect "Face Image Enhancement": GFPGAN v1.4 (Apache-2.0) restores face crops
+# Protect sends; unloads after 5 idle minutes.
+enhance:
+  enabled: true
+  backend: gfpgan
+  idle_unload_seconds: 300
+
+# Native Protect Speech-to-Text (event transcripts) on NVIDIA Nemotron 3.5 Transcribe
+# (riffado/nemotron-transcribe, OpenAI-compatible, meshed). Its vLLM starts on demand
+# (needs 24 GiB free on node-50's 5090, ~3 min cold load, stops after 10 idle min), so
+# the timeout covers a cold start. API key: KEYSTONE_STT_API_KEY.
+stt:
+  enabled: true
+  backend: openai
+  base_url: http://nemotron-transcribe.riffado.svc.cluster.local/v1
+  model: nemotron-transcribe
+  language: en
+  timeout_seconds: 900
+  max_audio_seconds: 120
+
 notifier:
   webhook_url: ""
   mqtt_host: ""
