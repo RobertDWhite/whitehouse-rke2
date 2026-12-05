@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: synology-csi
 resources:
   - 00-namespace.yaml
+  - 45-configmap-dsm-cert.yaml
   - https://raw.githubusercontent.com/SynologyOpenSource/synology-csi/v1.3.1/deploy/kubernetes/v1.20/csi-driver.yml
   - https://raw.githubusercontent.com/SynologyOpenSource/synology-csi/v1.3.1/deploy/kubernetes/v1.20/controller.yml
   - https://raw.githubusercontent.com/SynologyOpenSource/synology-csi/v1.3.1/deploy/kubernetes/v1.20/node.yml
@@ -30,3 +31,58 @@ patches:
       - op: replace
         path: /spec/template/spec/hostNetwork
         value: false
+  # DSM login: trust the NAS's own certificate (see 45-configmap-dsm-cert.yaml).
+  - target:
+      kind: StatefulSet
+      name: synology-csi-controller
+    patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: synology-csi-controller
+      spec:
+        template:
+          spec:
+            hostAliases:
+              - ip: 10.100.1.20
+                hostnames: [synology]
+            containers:
+              - name: csi-plugin
+                env:
+                  - name: SSL_CERT_FILE
+                    value: /etc/synology-dsm-cert/dsm.crt
+                volumeMounts:
+                  - name: synology-dsm-cert
+                    mountPath: /etc/synology-dsm-cert
+                    readOnly: true
+            volumes:
+              - name: synology-dsm-cert
+                configMap:
+                  name: synology-dsm-cert
+  - target:
+      kind: DaemonSet
+      name: synology-csi-node
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: synology-csi-node
+      spec:
+        template:
+          spec:
+            hostAliases:
+              - ip: 10.100.1.20
+                hostnames: [synology]
+            containers:
+              - name: csi-plugin
+                env:
+                  - name: SSL_CERT_FILE
+                    value: /etc/synology-dsm-cert/dsm.crt
+                volumeMounts:
+                  - name: synology-dsm-cert
+                    mountPath: /etc/synology-dsm-cert
+                    readOnly: true
+            volumes:
+              - name: synology-dsm-cert
+                configMap:
+                  name: synology-dsm-cert

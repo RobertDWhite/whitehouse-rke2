@@ -1,0 +1,36 @@
+# The NAS serves DSM's default certificate (CN/SAN "synology", signed by a
+# per-device "Synology Inc. CA" that is not sent in the chain). The CSI plugin
+# verifies TLS, so it pins this certificate and connects to the name
+# "synology" (hostAliases -> 10.100.1.20). Expires 2027-03-22; if DSM's
+# certificate changes, refresh this from:
+#   openssl s_client -connect 10.100.1.20:5001 -showcerts </dev/null
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: synology-dsm-cert
+data:
+  dsm.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIID8jCCAtqgAwIBAgIHFyeSR2hO4zANBgkqhkiG9w0BAQsFADBRMQswCQYDVQQG
+    EwJUVzEPMA0GA1UEBwwGVGFpcGVsMRYwFAYDVQQKDA1TeW5vbG9neSBJbmMuMRkw
+    FwYDVQQDDBBTeW5vbG9neSBJbmMuIENBMB4XDTI2MDMyMTA0NTkzMFoXDTI3MDMy
+    MjA0NTkzMFowSTELMAkGA1UEBhMCVFcxDzANBgNVBAcMBlRhaXBlbDEWMBQGA1UE
+    CgwNU3lub2xvZ3kgSW5jLjERMA8GA1UEAwwIc3lub2xvZ3kwggEiMA0GCSqGSIb3
+    DQEBAQUAA4IBDwAwggEKAoIBAQDBO+1vAU3YSC2Foy1lO1ky/e838pByjqEMqa9T
+    FkQkLwrpEQw5382a+z7UzyX5JxAe1eF9fATqAocadGjgp63j62xxWyN/g3sbkcih
+    hDX8xNL93w8Bslybee3k69flyVnpuy1FELIJx5bg5c9XZnT1bizEojjfV3FrjZyg
+    ZBw0EScnkHyCff4d7UqHnGDJ6hp1AD0xNy3FiQLzrydT68Qv36fRoWM5A8TSfOKh
+    n8D3bP+Gl3O62VfBY1F3SD9Rlofd79epFFD8R4vAMdF+cv8zDa/pjZgmhqJBmeam
+    ay5D2m/0Ip6Wi6ObbV9bg1uvZJmV6J/IJ8tplWG8BmQ19hWvAgMBAAGjgdYwgdMw
+    OgYJYIZIAYb4QgENBC0WK21vZF9zc2wgZ2VuZXJhdGVkIGN1c3RvbSBzZXJ2ZXIg
+    Y2VydGlmaWNhdGUwEQYJYIZIAYb4QgEBBAQDAgZAMA4GA1UdDwEB/wQEAwIFoDAd
+    BgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUHAwIwEwYDVR0RBAwwCoIIc3lub2xv
+    Z3kwHQYDVR0OBBYEFDMhuW/a6eFhuWB8kFOcvBQeVBaYMB8GA1UdIwQYMBaAFBw6
+    JRaezo2ohOuJBE7IKHMnqP9+MA0GCSqGSIb3DQEBCwUAA4IBAQBkPnIHFsOK66sJ
+    WpVgcCVK8cuA4AwNY+QZe040L5jdHteadZSurzu7hPFmUc6kuTugaoW6HptMP07X
+    D1DuETbxUnm4zPGecJaop6KaJSBiIe7ZWewqvhbmGBRXpPQVwtZiswIkhFIIkWnw
+    9BkDujuRC+SrOazNPK9MC3YDeRaiUBu5rqxpa6q74P/Xy14RE8Cbxv5dNQPYejys
+    qD0vNMZu/L/3jo4oaMVu2tQu5MJ+htYpdYoATmcPmoTDAjpfYXeNbVZSoXRtvq+/
+    KRyZo7qyT5eiVCf1gSwWLNJ1Ie0JI0l+CcFsfhruRDhv26rHee3PpMApqNWdLBw6
+    aiVE+40x
+    -----END CERTIFICATE-----
