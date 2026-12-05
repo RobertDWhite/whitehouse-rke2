@@ -1,0 +1,60 @@
+{
+  "label": "uncensored-single",
+  "concurrency": 1,
+  "warmup": {
+    "prompt": "warmup",
+    "label": "uncensored-single",
+    "concurrency": 1,
+    "prompt_tokens": 36,
+    "output_tokens": 512,
+    "ttft_seconds": 0.21914733399171382,
+    "elapsed_seconds": 11.811408209032379,
+    "decode_tokens_per_second": 44.082046695610174,
+    "end_to_end_tokens_per_second": 43.34792185138984,
+    "finish_reason": "length",
+    "response": "# Binary Search Tree (BST)\n\n## What Is It?\n\nA **Binary Search Tree** is a rooted binary tree data structure where each node has at most two children, and the following property holds:\n\n- All values in the **left subtree** are **less than** the node's value.\n- All values in the **right subtree** are **greater than** the node's value.\n- Both left and right subtrees must also be valid BSTs.\n\nThis ordering allows for efficient search, insertion, and deletion \u2014 typically **O(log n)** in a balanced tree.\n\n---\n\n## Core Operations\n\n### 1. **Search**\nStart at the root. At each node, compare the target value:\n- If it matches \u2192 return the node.\n- If it's smaller \u2192 move left.\n- If it's larger \u2192 move right.\n\nRepeat until found or a null node is reached.\n\n```python\ndef search(node, target):\n    if node is None or node.val == target:\n        return node\n    if target < node.val:\n        return search(node.left, target)\n    return search(node.right, target)\n```\n\n### 2. **Insert**\nFollow the same path as search. When you reach a null position, place the new node there.\n\n```python\ndef insert(node, value):\n    if node is None:\n        return Node(value)\n    if value < node.val:\n        node.left = insert(node.left, value)\n    else:\n        node.right = insert(node.right, value)\n    return node\n```\n\n### 3. **Delete**\nThree cases:\n1. **Leaf node** \u2192 simply remove it.\n2. **One child** \u2192 replace the node with its child.\n3. **Two children** \u2192 replace the node's value with its **in-order successor** (smallest value in the right subtree), then delete that successor.\n\n```python\ndef delete(node, target):\n    if node is None:\n        return None\n    if target < node.val:\n        node.left = delete(node.left, target)\n    elif target > node.val:\n        node.right = delete(node.right, target)\n    else:\n        if node.left is None:\n            return node.right\n        if node.right is None:\n            return node.left\n        # Find in-order successor\n        successor = node.right"
+  },
+  "results": [
+    {
+      "prompt": "coding",
+      "label": "uncensored-single",
+      "concurrency": 1,
+      "prompt_tokens": 73,
+      "output_tokens": 512,
+      "ttft_seconds": 0.22498937498312443,
+      "elapsed_seconds": 13.161265083006583,
+      "decode_tokens_per_second": 39.50232660020316,
+      "end_to_end_tokens_per_second": 38.90203538724241,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation in Python\n\n## Overview\n\nAn LRU (Least Recently Used) cache evicts the least recently accessed item when it exceeds its capacity. Both `get` and `put` operations run in **O(1)** time using a dictionary for lookups and a doubly-linked list to maintain access order.\n\n## Implementation\n\n```python\nfrom typing import Optional\n\n\nclass Node:\n    \"\"\"Doubly-linked list node holding a single cache entry.\"\"\"\n\n    def __init__(self, key: int, value: int) -> None:\n        self.key: int = key\n        self.value: int = value\n        self.prev: Optional[\"Node\"] = None\n        self.next: Optional[\"Node\"] = None\n\n\nclass LRUCache:\n    \"\"\"\n    LRU Cache backed by a hash map and a doubly-linked list.\n\n    Invariants:\n      1. Every key in the cache appears exactly once in the linked list.\n      2. The list is ordered from *most recently used* (head) to\n         *least recently used* (tail).\n      3. len(cache_map) <= capacity is always true.\n      4. Sentinel head/tail nodes eliminate boundary checks.\n    \"\"\"\n\n    def __init__(self, capacity: int) -> None:\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be positive\")\n        self.capacity: int = capacity\n        self.cache_map: dict[int, Node] = {}\n\n        # Sentinel nodes simplify insertion / removal logic.\n        self.head: Node = Node(-1, -1)  # dummy most-recent\n        self.tail: Node = Node(-1, -1)  # dummy least-recent\n        self.head.next = self.tail\n        self.tail.prev = self.head\n\n    # ------------------------------------------------------------------ #\n    #  Internal helpers\n    # ------------------------------------------------------------------ #\n\n    def _remove(self, node: Node) -> None:\n        \"\"\"Unlink *node* from the list in O(1).\"\"\"\n        prev_node = node.prev\n        next_node = node.next\n        if prev_node:\n            prev_node.next = next_node\n        if next_node:\n            next_node.prev = prev_node\n        node.prev = None\n        node.next = None\n\n    def _add_to_front(self, node: Node) -> None:\n        \"\"\"Insert *node* right after the"
+    },
+    {
+      "prompt": "operations",
+      "label": "uncensored-single",
+      "concurrency": 1,
+      "prompt_tokens": 66,
+      "output_tokens": 512,
+      "ttft_seconds": 0.2257525409804657,
+      "elapsed_seconds": 14.192946332972497,
+      "decode_tokens_per_second": 36.586324125146156,
+      "end_to_end_tokens_per_second": 36.07425745072689,
+      "finish_reason": "length",
+      "response": "# Kubernetes Resource Management During Rolling Deployments of Stateful Inference Services\n\n## How the Components Interact\n\nWhen you deploy a stateful inference service (say, a model-serving workload that loads a 4 GB model into GPU memory at startup), four Kubernetes mechanisms work in concert to ensure zero-downtime updates:\n\n**Resource requests** reserve a minimum allocation (CPU, memory, GPUs) so the scheduler places pods on nodes with genuine capacity. **Resource limits** cap usage, preventing a single pod from starving neighbors\u2014but setting limits too close to requests risks OOM-kills during model loading spikes.\n\n**Readiness probes** gate traffic. During a rolling update, Kubernetes won't route requests to a new pod until its probe passes, and won't terminate old pods until their replacements are ready. For inference services, this probe must account for model-loading time\u2014otherwise the pod receives traffic before it can serve a single token.\n\n**Graceful shutdown** (controlled by `terminationGracePeriodSeconds` and a `preStop` hook) gives the old pod time to drain in-flight requests, finish long-running inference calls, and release GPU memory cleanly before the kubelet sends SIGKILL.\n\nThe sequence during a rolling deployment:\n\n1. Kubernetes creates a new pod (respecting requests/limits).\n2. The container starts, loads the model, and the readiness probe begins polling.\n3. Once the probe succeeds, the pod enters the `Ready` state and receives traffic.\n4. Kubernetes sends SIGTERM to an old pod; the preStop hook removes it from the service endpoint, and in-flight requests complete within the grace period.\n5. The old pod terminates. Repeat until all old pods are replaced.\n\n## Concrete Example\n\n```yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: inference-service\nspec:\n  replicas: 3\n  strategy:\n    rollingUpdate:\n      maxSurge: 1\n      maxUnavailable: 0\n  selector:\n    matchLabels:\n      app: inference\n  template:\n    metadata:\n      labels:\n        app: inference\n    spec:\n      terminationGracePeriodSeconds: 60\n      containers:\n      - name: model-server\n        image: registry.example.com/inference:v2\n        resources:\n          requests:\n            memory: \"8Gi\"\n            cpu: \"4\"\n            nvidia.com/gpu: 1"
+    },
+    {
+      "prompt": "reasoning",
+      "label": "uncensored-single",
+      "concurrency": 1,
+      "prompt_tokens": 77,
+      "output_tokens": 512,
+      "ttft_seconds": 0.22713445802219212,
+      "elapsed_seconds": 16.19669920799788,
+      "decode_tokens_per_second": 31.99884470120312,
+      "end_to_end_tokens_per_second": 31.61137917207081,
+      "finish_reason": "length",
+      "response": "# A Fair Benchmark for Comparing Local LLM Inference Servers for Coding Assistants\n\n## Why Benchmarking Local Inference Servers Is Hard\n\nComparing two local inference servers\u2014say, one built on llama.cpp and another on vLLM\u2014seems straightforward until you realize that \"speed\" means at least five different things. A server might generate tokens faster but take longer to process prompts. Another might handle ten simultaneous requests gracefully while a third collapses under load. Caching behavior can make repeated queries look artificially fast. And none of this matters if the model produces unusable code. A fair benchmark must isolate each dimension, control shared variables, and remain reproducible across runs.\n\n## Defining the Five Measurement Dimensions\n\n**Input processing (prompt ingestion time).** Measure the wall-clock duration from when the full prompt is received to when the first output token is emitted. This captures tokenization, KV-cache population, and any prefill overhead. Use prompts of varying lengths\u2014256, 1,024, and 4,096 tokens\u2014to expose how each server scales with context. Feed identical tokenized inputs to both servers; if tokenizers differ, record the token count each server reports so you can normalize to tokens-per-second rather than raw seconds.\n\n**Output generation (decode throughput).** Once the first token appears, measure tokens generated per second over a fixed output length (e.g., 512 tokens). Run each prompt five times and report the median to dampen variance from thermal throttling or background processes. Distinguish between time-to-first-token (TTFT) and sustained decode rate; a server with excellent TTFT but poor decode throughput is a different beast from one with the reverse profile.\n\n**Concurrency handling.** Send N simultaneous requests (N = 1, 4, 8, 16) using identical prompts and measure aggregate throughput and per-request latency degradation. A fair test uses a request scheduler that dispatches all requests within a tight window (under 10 ms) so neither server gains an advantage from staggered arrival. Record whether throughput scales linearly, sub-linearly, or plateaus. This dimension often separates production-ready servers from single-user prototypes.\n\n**Caching behavior.** Test three scenarios: (1) cold start with an empty cache, (2) warm cache with the exact same prompt repeated, and (3) warm cache with a different prompt that shares a common prefix (e.g., the same system message). Measure TTFT in each case."
+    }
+  ],
+  "wall_seconds": 43.55096612503985,
+  "aggregate_end_to_end_tokens_per_second": 35.26902240446209
+}
