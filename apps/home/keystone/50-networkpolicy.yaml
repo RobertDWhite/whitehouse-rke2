@@ -1,0 +1,55 @@
+# Ingress only: Protect (UNVR Pro) for adoption, Find Anything and discovery, and the
+# Envoy gateway for the dashboard. The -l5d sibling lives in
+# platform/networking/linkerd-mesh/netpol/keystone.sops.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: keystone
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-protect
+  namespace: keystone
+spec:
+  podSelector:
+    matchLabels:
+      app: keystone
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.100.5.10/32
+      ports:
+        - port: 8080
+          protocol: TCP
+        - port: 5432
+          protocol: TCP
+        - port: 10001
+          protocol: UDP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-envoy-dashboard
+  namespace: keystone
+spec:
+  podSelector:
+    matchLabels:
+      app: keystone
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+      ports:
+        - port: 8088
+          protocol: TCP

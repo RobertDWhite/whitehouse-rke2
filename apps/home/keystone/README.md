@@ -1,0 +1,55 @@
+# Keystone
+
+[Keystone](https://github.com/seeARMS/keystone) (Apache-2.0) is a virtual UniFi
+**AI Key**: Protect adopts it under UniFi Devices and sends it events. It provides
+plain-English and photo search (Find Anything, local CLIP), event descriptions,
+native face recognition, and license-plate recognition. Image:
+`images/keystone-aio-pq` (upstream v0.1.7 with PostgreSQL 18).
+
+- Protect: UNVR Pro at 10.100.5.10 (Protect 7.3.74)
+- Keystone address: `keystone-lb` 10.99.5.61 (MetalLB `cluster-only-pool`, Local)
+- Dashboard: https://keystone.internal.white.fm (LAN/tailnet only; no login)
+- Captions: `qwen-flash` (qwen3.6-35b-a3b, thinking off) over the mesh
+- State: PVC `keystone-data` (`longhorn-retain`): PostgreSQL, device identity, pins, models
+
+## Post-quantum coverage
+
+| Link | Transport | Key exchange |
+| --- | --- | --- |
+| Keystone → Protect 7442/7443/7444 (control, search, media) | TLS 1.3, leaf pinned | X25519MLKEM768 (OpenSSL 3.5 default; Protect supports it) |
+| Protect → Keystone 8080 (adoption API) | TLS, Python ssl on OpenSSL 3.5 | X25519MLKEM768 preferred |
+| Protect → Keystone 5432 (Find Anything) | TLS 1.3 only | X25519MLKEM768 only (`postgres-pq.sh`) |
+| Keystone → qwen-flash | Linkerd mTLS | X25519MLKEM768 |
+| Browser → Envoy → Keystone dashboard | Envoy TLS, then Linkerd mTLS | X25519MLKEM768 |
+| Model downloads (Hugging Face, GitHub CDN) | TLS | X25519MLKEM768 where offered; github.com itself has no ML-KEM, so its redirects fall back to X25519 |
+| UDP 10001 discovery | plaintext by protocol | none (MAC/IP/model only, adoption-time) |
+
+Certificates are still RSA/ECDSA (Protect pins and checks them). Key exchange is what
+protects recorded traffic from later decryption.
+
+**AI Port stays off.** For paired UniFi cameras it pulls video from Protect over plain
+RTSP (7447), and Protect's FLV ingest has no TLS listener (7551 refused), so camera
+video would leave the encrypted paths. The seven G3 cameras therefore don't get smart
+detections from Keystone.
+
+## Adoption (one time)
+
+Protect learns an unadopted AI Key's address only from UDP 10001 discovery, and the
+UNVR is on another VLAN. Use Keystone's unicast announce:
+
+1. Find Protect's discovery port on the UNVR: `ss -ulpn | grep unifi-protect`
+   (needs SSH to the console).
+2. `kubectl -n keystone exec deploy/keystone -- setpriv --reuid=keystone --regid=keystone --init-groups keystone announce -c /config/config.yaml --port <PORT>`
+3. Adopt "keystone" in Protect → UniFi Devices. Protect rotates the factory
+   `ubnt`/`ubnt` login, and Keystone syncs the new password into PostgreSQL.
+
+After adoption Keystone reconnects over TCP; discovery isn't needed again unless the
+PVC is lost.
+
+## Operations
+
+- Logs: `kubectl -n keystone logs deploy/keystone -c keystone`
+- Status: dashboard, or `curl -s localhost:8088/api/status` in the pod
+- PQ check on 5432: `openssl s_client -starttls postgres -connect 10.99.5.61:5432 -groups X25519MLKEM768`
+  (with `-groups X25519` it must fail)
+- Upgrade: see `images/keystone-aio-pq/README.md`

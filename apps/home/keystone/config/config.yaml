@@ -1,0 +1,67 @@
+# Keystone v0.1.7. Keys left out take upstream defaults (config.example.yaml at the tag).
+state_dir: /data/state
+log_level: INFO
+
+controller:
+  host: 10.100.5.10                 # UNVR Pro (Protect 7.3.74)
+  trusted_peers: []
+  control_port: 7442
+  search_port: 7443
+  media_port: 7444
+  control_profile: device-service
+  auto_pin_tls: true                # Pins each Protect channel's leaf cert on first connect
+
+device:
+  hostname: keystone
+  mgmt_port: 8080
+  discovery_enabled: true
+  # Protect only accepts factory credentials for the first adoption, then rotates them.
+  username: ubnt
+  password: ubnt
+  sync_postgres_password: true
+  advertise_ip: 10.99.5.61          # keystone-lb; otherwise Keystone advertises the pod IP
+
+# Off on purpose: for paired UniFi cameras the AI Port pulls video from Protect over
+# plain RTSP (7447) and Protect's FLV ingest has no TLS listener (7551 refused), so
+# camera video would leave the PQ-encrypted paths. See README.md.
+aiport:
+  enabled: false
+
+vision:
+  provider: openai-compatible
+  base_url: http://qwen-flash.qwen-flash.svc.cluster.local:8000/v1   # meshed (PQ mTLS)
+  model: qwen3.6-35b-a3b
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
+  timeout_seconds: 75
+  max_tokens: 220
+  max_frames: 3
+  max_concurrency: 2
+
+acceleration:
+  enabled: false                    # CPU nodes; no VA-API device in the pod
+  ffmpeg_hwaccel: none
+
+embeddings:
+  enabled: true
+  backend: clip
+  quantization: fp32
+  threads: 4
+  retroactive_processing: false
+
+faces:
+  enabled: true                     # Native Protect Faces for G4/G5/G6; empty gallery
+  native_protect: true
+
+lpr:
+  enabled: true                     # Native Protect Known Vehicles
+
+notifier:
+  webhook_url: ""
+  mqtt_host: ""
+
+web:
+  enabled: true
+  bind_host: 0.0.0.0                # Reached only through the Envoy route (see netpol)
+  port: 8088

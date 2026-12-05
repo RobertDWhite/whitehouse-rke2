@@ -1,0 +1,18 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keystone
+  namespace: argocd
+spec:
+  project: apps
+  source:
+    repoURL: git@github.com:RobertDWhite/whitehouse-rke2.git
+    targetRevision: main
+    path: apps/home/keystone
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: keystone
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
