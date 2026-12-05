@@ -110,6 +110,16 @@ spec:
         # Email receipts: IMAP over TLS (993) or STARTTLS (143).
         - {protocol: TCP, port: 993}
         - {protocol: TCP, port: 143}
+    # Notifications to the Matrix Finances room through hookshot.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: matrix
+          podSelector:
+            matchLabels:
+              app: matrix-hookshot
+      ports:
+        - {protocol: TCP, port: 9000}
     # Notifications through Home Assistant's notify service (mobile app push).
     - to:
         - ipBlock:

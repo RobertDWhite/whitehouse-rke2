@@ -205,3 +205,25 @@ spec:
               app: brain-briefing
       ports:
         - {protocol: TCP, port: 9000}
+---
+# Tally finance alerts → Hookshot webhook in the encrypted Finances room
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-tally-hookshot
+  namespace: matrix
+spec:
+  podSelector:
+    matchLabels:
+      app: matrix-hookshot
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tally
+          podSelector:
+            matchLabels:
+              app: tally
+      ports:
+        - {protocol: TCP, port: 9000}
