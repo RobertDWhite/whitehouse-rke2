@@ -1,7 +1,9 @@
-# Qwen3.6-35B-A3B-NVFP4 on GB10, using the measured NVIDIA Spark recipe.
-# See benchmarks/2026-10-30/RESULTS.md. Keep the 2200 MHz host clock cap.
-# The existing local vLLM image supports both models; preserve the larger
-# checkpoint for rollback. CUDA shares host memory, so retain the host watchdog.
+# Qwen4-35B-A3B (NVFP4, local-inference-lab ModelOpt mixed) on GB10, using the
+# vLLM DGX Spark recipe. See benchmarks/2026-12-04-qwen4/RESULTS.md. Keep the
+# 2200 MHz host clock cap. The Qwen3.6 image and weights stay on the PVC for
+# rollback. CUDA shares host memory, so retain the host watchdog. The 19 GiB
+# PLE n-gram table is read from the checkpoint files (engram disk_offload) so
+# it lives in reclaimable page cache instead of pinned host memory.
 # A 0.4 GPU budget and 64 GiB startup gate leave room for cluster services.
 apiVersion: apps/v1
 kind: Deployment
@@ -56,19 +58,23 @@ spec:
             limits:
               memory: 32Mi
         - name: fetch-weights
-          image: registry.internal.white.fm/qwen38-flash-dgx:v0.31-1139abf
-          imagePullPolicy: Never
+          image: registry.internal.white.fm/vllm-openai:qwen4-arm64-cu132@sha256:d835af2c76ac370346ada7d8e8e61152fbf0a401b03f7732be3039fb49951d67
           command:
-            - hf
-            - download
-            - nvidia/Qwen3.6-35B-A3B-NVFP4
-            - --revision
-            - 1355db6a052410cfd62085d94b58866fd0f2c3c5
-            - --max-workers
-            - '4'
+            - sh
+            - -c
+          # Node-10's egress is slow; the checkpoint was staged and sha256-checked
+          # out of band. .complete marks a verified copy so restarts skip the hub.
+          args:
+            - |
+              [ -f "$DIR/.complete" ] && { echo "weights present"; exit 0; }
+              hf download local-inference-lab/Qwen4-35B-A3B-NVFP4 --revision "$REV" --local-dir "$DIR" --max-workers 4 && touch "$DIR/.complete"
           env:
+            - name: REV
+              value: 2dcbb0bfb2aa3144d979d588ed01c97732aa5bee
+            - name: DIR
+              value: /hf/qwen4/Qwen4-35B-A3B-NVFP4-2dcbb0b
             - name: HF_HOME
-              value: /hf/benchmark
+              value: /hf/qwen4
             - name: HF_HUB_DISABLE_XET
               value: '0'
             - name: HF_XET_HIGH_PERFORMANCE
@@ -84,45 +90,60 @@ spec:
               mountPath: /hf
       containers:
         - name: vllm
-          image: registry.internal.white.fm/qwen38-flash-dgx:v0.31-1139abf
-          imagePullPolicy: Never
+          image: registry.internal.white.fm/vllm-openai:qwen4-arm64-cu132@sha256:d835af2c76ac370346ada7d8e8e61152fbf0a401b03f7732be3039fb49951d67
           args:
-            - /hf/benchmark/hub/models--nvidia--Qwen3.6-35B-A3B-NVFP4/snapshots/1355db6a052410cfd62085d94b58866fd0f2c3c5
+            - /hf/qwen4/Qwen4-35B-A3B-NVFP4-2dcbb0b
+            # The old name stays as an alias so clients keep working.
             - --served-model-name
+            - qwen4-35b-a3b
             - qwen3.6-35b-a3b
             - --host
             - 0.0.0.0
             - --port
             - '8000'
+            - --quantization
+            - modelopt_mixed
+            - --trust-remote-code
             - --kv-cache-dtype
             - fp8
-            - --attention-backend
-            - flashinfer
-            - --moe-backend
-            - marlin
+            - --attention-config.indexer_kv_dtype
+            - fp8
+            - --engram-config
+            - '{"disk_offload":true}'
             - --gpu-memory-utilization
             - '0.4'
             - --max-model-len
-            - '131072'
+            - '262144'
+            # Hybrid attention keeps KV small (~1M tokens fit in the 0.4
+            # budget), so 8 slots cost no extra memory.
             - --max-num-seqs
-            - '4'
+            - '8'
             - --max-num-batched-tokens
             - '8192'
             - --enable-chunked-prefill
             - --async-scheduling
             - --enable-prefix-caching
+            - --no-enable-flashinfer-autotune
+            # GB10 lacks native FP4 MMA in this build; Marlin weight-only FP4
+            # measured ~5% faster than FlashInfer CUTLASS experts.
+            - --moe-backend
+            - marlin
             - --reasoning-parser
-            - qwen3
+            - qwen4
             - --tool-call-parser
-            - qwen3_xml
+            - qwen4
             - --enable-auto-tool-choice
             - --speculative-config
-            - '{"method":"mtp","num_speculative_tokens":3,"moe_backend":"triton"}'
+            - '{"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}'
           env:
             - name: HF_HOME
-              value: /hf/benchmark
+              value: /hf/qwen4
             - name: HF_HUB_OFFLINE
               value: '1'
+            - name: VLLM_USE_RUST_FRONTEND
+              value: '1'
+            - name: VLLM_ENGINE_READY_TIMEOUT_S
+              value: '1800'
           ports:
             - name: http
               containerPort: 8000
@@ -156,13 +177,13 @@ spec:
               mountPath: /hf
             - name: models
               mountPath: /root/.cache/vllm
-              subPath: benchmark/compile-cache/vllm
+              subPath: qwen4/compile-cache/vllm
             - name: models
               mountPath: /root/.cache/flashinfer
-              subPath: benchmark/compile-cache/flashinfer
+              subPath: qwen4/compile-cache/flashinfer
             - name: models
               mountPath: /root/.triton
-              subPath: benchmark/compile-cache/.triton
+              subPath: qwen4/compile-cache/.triton
             - name: dshm
               mountPath: /dev/shm
         - name: mem-watchdog

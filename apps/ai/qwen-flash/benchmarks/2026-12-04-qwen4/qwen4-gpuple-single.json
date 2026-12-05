@@ -1,0 +1,60 @@
+{
+  "label": "qwen4-gpuple-single",
+  "concurrency": 1,
+  "warmup": {
+    "prompt": "warmup",
+    "label": "qwen4-gpuple-single",
+    "concurrency": 1,
+    "prompt_tokens": 36,
+    "output_tokens": 512,
+    "ttft_seconds": 0.5872657499858178,
+    "elapsed_seconds": 12.352667208004277,
+    "decode_tokens_per_second": 43.433025833200915,
+    "end_to_end_tokens_per_second": 41.44853830986675,
+    "finish_reason": "length",
+    "response": "# Binary Search Tree (BST)\n\nA **binary search tree** is a rooted binary data structure where each node satisfies the following property:\n\n- All values in the **left subtree** are *less than* the node's value.\n- All values in the **right subtree** are *greater than* the node's value.\n- Both left and right subtrees are themselves valid BSTs.\n\nThis ordering allows for efficient searching, insertion, and deletion \u2014 typically **O(log n)** in a balanced tree.\n\n---\n\n## Core Operations\n\n### 1. Search\nStart at the root. At each node, compare the target value:\n- If it matches \u2192 return the node.\n- If it's smaller \u2192 move left.\n- If it's larger \u2192 move right.\n\nStop when the value is found or a `null` child is reached.\n\n```\nSearch for 7 in:\n        8\n       / \\\n      3   10\n     / \\    \\\n    1   6   14\n       / \\\n      4   7\n\n8 \u2192 7 is smaller \u2192 go left to 3\n3 \u2192 7 is larger  \u2192 go right to 6\n6 \u2192 7 is larger  \u2192 go right to 7 \u2713\n```\n\n### 2. Insert\nFollow the same path as a search. When you reach a `null` position, place the new node there.\n\n### 3. Delete\nThree cases:\n| Case | Action |\n|------|--------|\n| **Leaf node** | Simply remove it |\n| **One child** | Replace the node with its child |\n| **Two children** | Replace the node's value with its **in-order successor** (smallest value in the right subtree), then recursively delete that successor |\n\n---\n\n## Traversal Types\n\n- **In-order** (Left \u2192 Root \u2192 Right): yields values in **sorted order**\n- **Pre-order** (Root \u2192 Left \u2192 Right): useful for copying the tree\n- **Post-order** (Left \u2192 Right \u2192 Root): useful for deleting the tree\n\n---\n\n## Complexity\n\n| Operation | Balanced Tree | Worst Case (Skewed) |\n|-----------|:------------:|:------------------:|\n| Search    | O(log n)     | O(n)               |\n| Insert    | O(log n)     | O(n)"
+  },
+  "results": [
+    {
+      "prompt": "coding",
+      "label": "qwen4-gpuple-single",
+      "concurrency": 1,
+      "prompt_tokens": 73,
+      "output_tokens": 512,
+      "ttft_seconds": 0.08654637500876561,
+      "elapsed_seconds": 10.891808375017717,
+      "decode_tokens_per_second": 47.292590760876465,
+      "end_to_end_tokens_per_second": 47.00780461528888,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation in Python\n\n## Invariants\n\nAn LRU (Least Recently Used) cache maintains the following invariants:\n\n1. **Size constraint**: The cache never holds more than `capacity` items.\n2. **Recency ordering**: When an item is accessed (read or written), it becomes the most recently used. When space is needed, the least recently used item is evicted.\n3. **Consistency**: Every key in the cache maps to exactly one value, and the internal data structure reflects the access order at all times.\n\n## Implementation\n\n```python\nfrom collections import OrderedDict\nfrom typing import Generic, TypeVar, Optional\n\nK = TypeVar(\"K\")\nV = TypeVar(\"V\")\n\n\nclass LRUCache(Generic[K, V]):\n    \"\"\"A cache that evicts the least recently used item when full.\"\"\"\n\n    def __init__(self, capacity: int) -> None:\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be a positive integer.\")\n        self._capacity = capacity\n        self._cache: OrderedDict[K, V] = OrderedDict()\n\n    def get(self, key: K) -> Optional[V]:\n        \"\"\"Return the value for key, or None if not present.\n        \n        Marks the key as most recently used.\n        \"\"\"\n        if key not in self._cache:\n            return None\n        self._cache.move_to_end(key)\n        return self._cache[key]\n\n    def put(self, key: K, value: V) -> None:\n        \"\"\"Insert or update key-value pair, evicting LRU item if over capacity.\"\"\"\n        if key in self._cache:\n            self._cache.move_to_end(key)\n        self._cache[key] = value\n        if len(self._cache) > self._capacity:\n            self._cache.popitem(last=False)\n\n    def __len__(self) -> int:\n        return len(self._cache)\n\n    def __contains__(self, key: K) -> bool:\n        return key in self._cache\n```\n\n## How It Works\n\n`OrderedDict` maintains insertion order. We use `move_to_end` to mark items as recently used and `popitem(last=False)` to evict the oldest (least recently used) entry. Both `get` and `put` operate in O(1) time.\n\n## Tests\n\n```python\nimport"
+    },
+    {
+      "prompt": "operations",
+      "label": "qwen4-gpuple-single",
+      "concurrency": 1,
+      "prompt_tokens": 66,
+      "output_tokens": 512,
+      "ttft_seconds": 0.08405287499772385,
+      "elapsed_seconds": 12.323598208022304,
+      "decode_tokens_per_second": 41.75047286675514,
+      "end_to_end_tokens_per_second": 41.546307446692225,
+      "finish_reason": "length",
+      "response": "# Kubernetes Resource Management During Rolling Deployments of Stateful Inference Services\n\n## The Core Interaction\n\nWhen you deploy a stateful inference service\u2014say, a model-serving workload that loads a 4 GB model into GPU memory\u2014Kubernetes must coordinate several mechanisms to avoid downtime. Resource requests and limits govern scheduling and runtime enforcement. Readiness probes control traffic flow. Graceful shutdown (via `terminationGracePeriodSeconds` and pre-stop hooks) ensures in-flight requests complete before pod deletion. During a rolling deployment, these mechanisms form a tightly coupled sequence that, if misconfigured, produces dropped requests, OOM kills, or stuck rollouts.\n\n## Concrete Example\n\nConsider a model server with this pod spec:\n\n```yaml\ncontainers:\n- name: inference\n  image: registry.example.com/model-server:v2.1\n  resources:\n    requests:\n      memory: \"6Gi\"\n      nvidia.com/gpu: 1\n    limits:\n      memory: \"8Gi\"\n      nvidia.com/gpu: 1\n  readinessProbe:\n    httpGet:\n      path: /health/ready\n      port: 8080\n    initialDelaySeconds: 15\n    periodSeconds: 5\n    failureThreshold: 3\n  lifecycle:\n    preStop:\n      exec:\n        command: [\"/bin/sh\", \"-c\", \"curl -X POST localhost:8080/drain && sleep 10\"]\nterminationGracePeriodSeconds: 60\n```\n\nThe deployment uses `strategy: RollingUpdate` with `maxSurge: 1` and `maxUnavailable: 0`.\n\n## What Happens Step by Step\n\n1. **New pod scheduled.** Kubernetes requests 6 GiB memory and one GPU. The scheduler finds a node with capacity. The container starts, loads the model (taking ~30 seconds), and the readiness probe begins polling after 15 seconds. Until `/health/ready` returns 200, the pod receives no traffic.\n\n2. **Old pod begins termination.** Once the new pod is Ready, the ReplicaSet scales down an old replica. The kubelet sends SIGTERM but first executes the pre-stop hook, which tells the server to stop accepting new requests and drain in-flight ones. The 10-second sleep gives the endpoint removal time to propagate through the Service's endpoint controller.\n\n3. **Graceful shutdown completes.** After the grace"
+    },
+    {
+      "prompt": "reasoning",
+      "label": "qwen4-gpuple-single",
+      "concurrency": 1,
+      "prompt_tokens": 77,
+      "output_tokens": 512,
+      "ttft_seconds": 0.13310358300805092,
+      "elapsed_seconds": 13.830511500011198,
+      "decode_tokens_per_second": 37.307012751256934,
+      "end_to_end_tokens_per_second": 37.01959974506984,
+      "finish_reason": "length",
+      "response": "## A Fair Benchmark for Comparing Local LLM Inference Servers in Coding Tasks\n\n### Why Most Benchmarks Mislead\n\nComparing two inference servers\u2014say, a vLLM deployment versus an Ollama instance\u2014seems straightforward until you realize that a single \"tokens per second\" number conflates half a dozen independent variables. A fair benchmark isolates each dimension, controls for hardware and model identity, and measures quality separately from speed. Here's how to do it.\n\n### 1. Fix the Model and Hardware First\n\nBoth servers must serve the **same model weights** (same quantization level, same revision hash) on the **same hardware**. Record GPU model, driver version, RAM, and whether the model is fully loaded in VRAM or partially offloaded. If one server silently offloads layers to CPU, you're benchmarking a different system. Verify this with `nvidia-smi` or equivalent before each run.\n\n### 2. Separate Input Processing (Prefill) from Output Generation (Decode)\n\nThese two phases have different bottlenecks. Prefill is compute-bound (matrix multiplications over the prompt); decode is memory-bandwidth-bound (one token at a time). Measure them independently:\n\n- **Prefill latency**: Send prompts of varying lengths (128, 512, 2048, 8192 tokens) with `max_tokens=1` so only the prefill phase runs. Record time-to-first-token (TTFT).\n- **Decode throughput**: Send a short prompt (e.g., 64 tokens) with `max_tokens=512`. Subtract TTFT from total time, then divide by output tokens. This gives you tokens/second for the decode phase alone.\n\nUse a fixed random seed and identical tokenized inputs. Tokenizer differences between servers can shift input length, so verify token counts match.\n\n### 3. Concurrency Testing\n\nSingle-request benchmarks hide queuing behavior. Test at concurrency levels of 1, 4, 8, and 16 simultaneous requests. Use a fixed set of 100 coding prompts (e.g., \"write a Python function that\u2026\") and fire them concurrently. Measure:\n\n- **Throughput**: total output tokens per second across all requests.\n- **P50 and P95 latency**: per-request end-to-end time.\n- **Scheduling fairness**: does one long request starve shorter ones?\n\nTools like `"
+    }
+  ],
+  "wall_seconds": 37.04598233301658,
+  "aggregate_end_to_end_tokens_per_second": 41.46198597711545
+}

@@ -265,7 +265,7 @@ more than `STALE_DAYS` (30) overdue go in a short backlog list (`STALE_LIST`, 10
 are env vars at the top of the script.
 
 - Top priorities: optional. `LLM_URL` (OpenAI-compatible base) and `LLM_MODEL`
-  point at the shared Ollama router; if unset or failing, the section is left out.
+  point at qwen-flash; if unset or failing, the section is left out.
 - Calendar and email: read from the notes brain-sync writes. Calendar lists
   today's events on every calendar (time, location, linked attendees) plus
   tomorrow's before `EARLY_HOUR` (10). Email lists threads whose last message
@@ -372,7 +372,7 @@ a container with a token:
 | Step | Secrets | Does |
 | --- | --- | --- |
 | `fetch` (init) | `FORGEJO_TOKEN` | Downloads `main` and copies each import's `dest` and `reads` into an emptyDir. |
-| `run` (init) | none | Runs each script (`SCRIPT_TIMEOUT_SECONDS`, 1500). It may use the network and the shared Ollama router (`LLM_URL`, `LLM_MODEL`). |
+| `run` (init) | none | Runs each script (`SCRIPT_TIMEOUT_SECONDS`, 1500). It may use the network and qwen-flash (`LLM_URL`, `LLM_MODEL`). |
 | `commit` | `FORGEJO_TOKEN` | Replaces `dest` in the repo with what the script left there, as one commit labeled `import <dest>`. |
 
 A script that exits non-zero or times out changes nothing. If `dest` changed in

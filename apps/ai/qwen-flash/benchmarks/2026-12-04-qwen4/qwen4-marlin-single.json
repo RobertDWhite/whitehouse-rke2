@@ -1,0 +1,60 @@
+{
+  "label": "qwen4-marlin-single",
+  "concurrency": 1,
+  "warmup": {
+    "prompt": "warmup",
+    "label": "qwen4-marlin-single",
+    "concurrency": 1,
+    "prompt_tokens": 36,
+    "output_tokens": 512,
+    "ttft_seconds": 0.3400792079628445,
+    "elapsed_seconds": 12.061382916988805,
+    "decode_tokens_per_second": 43.598025450357326,
+    "end_to_end_tokens_per_second": 42.449527017240555,
+    "finish_reason": "length",
+    "response": "# Binary Search Tree (BST)\n\nA **binary search tree** is a rooted binary tree data structure where each node satisfies the following property:\n\n- All values in the **left subtree** are *less than* the node's value.\n- All values in the **right subtree** are *greater than* the node's value.\n- Both left and right subtrees are also binary search trees.\n\nThis ordering allows for efficient searching, insertion, and deletion \u2014 typically **O(log n)** in a balanced tree.\n\n---\n\n## Core Operations\n\n### 1. Search\nStart at the root and compare the target value to the current node:\n- If it matches \u2192 return the node.\n- If it's smaller \u2192 move left.\n- If it's larger \u2192 move right.\n\nRepeat until the value is found or a null node is reached.\n\n```\nExample: Search for 7 in a BST\n        8\n       / \\\n      3   10\n     / \\    \\\n    1   6    14\n       / \\   /\n      4   7 13\n\n7 > 3 \u2192 go right\n7 > 6 \u2192 go right\n7 == 7 \u2192 found!\n```\n\n### 2. Insert\nFollow the same path as a search. When you reach a null position, place the new node there.\n\n### 3. Delete\nDeletion has three cases:\n1. **Leaf node** \u2014 simply remove it.\n2. **One child** \u2014 replace the node with its child.\n3. **Two children** \u2014 replace the node's value with its **in-order successor** (smallest value in the right subtree) or **in-order predecessor** (largest value in the left subtree), then delete that successor/predecessor node.\n\n---\n\n## Traversals\n\n| Traversal       | Order              | Result (example above)       |\n|-----------------|--------------------|-----------------------------|\n| **In-order**     | Left \u2192 Node \u2192 Right | 1, 3, 4, 6, 7, 8, 10, 13, 14 |\n| **Pre-order**    | Node \u2192 Left \u2192 Right | 8, 3, 1, 6, 4, 7, 10, 14, 13 |\n| **Post-order"
+  },
+  "results": [
+    {
+      "prompt": "coding",
+      "label": "qwen4-marlin-single",
+      "concurrency": 1,
+      "prompt_tokens": 73,
+      "output_tokens": 512,
+      "ttft_seconds": 0.14699595904676244,
+      "elapsed_seconds": 11.356919542013202,
+      "decode_tokens_per_second": 45.58550630082094,
+      "end_to_end_tokens_per_second": 45.08264746491631,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation in Python\n\n## Core Concept\n\nAn LRU (Least Recently Used) cache evicts the item that hasn't been accessed for the longest time when capacity is exceeded. We achieve O(1) lookups and updates using a dictionary combined with a doubly-linked list.\n\n## Implementation\n\n```python\nfrom typing import Optional\n\n\nclass Node:\n    \"\"\"Doubly-linked list node holding a key-value pair.\"\"\"\n\n    def __init__(self, key: str = \"\", value: int = 0) -> None:\n        self.key: str = key\n        self.value: int = value\n        self.prev: Optional[\"Node\"] = None\n        self.next: Optional[\"Node\"] = None\n\n\nclass LRUCache:\n    \"\"\"\n    Invariants:\n    1. len(self._map) == length of the linked list.\n    2. The linked list is ordered from most-recently-used (head)\n       to least-recently-used (tail).\n    3. Every key in self._map corresponds to exactly one node in the list.\n    4. self.capacity >= 1 is guaranteed after construction.\n    \"\"\"\n\n    def __init__(self, capacity: int) -> None:\n        if capacity < 1:\n            raise ValueError(\"Capacity must be at least 1\")\n        self.capacity: int = capacity\n        self._map: dict[str, Node] = {}\n        # Sentinel nodes simplify edge-case handling.\n        self.head: Node = Node()  # most-recently-used side\n        self.tail: Node = Node()  # least-recently-used side\n        self.head.next = self.tail\n        self.tail.prev = self.head\n\n    def get(self, key: str) -> int:\n        \"\"\"Return value for *key*, or -1 if not present.\n        Promotes the item to most-recently-used.\"\"\"\n        if key not in self._map:\n            return -1\n        node: Node = self._map[key]\n        self._remove(node)\n        self._insert_front(node)\n        return node.value\n\n    def put(self, key: str, value: int) -> None:\n        \"\"\"Insert or update *key*, evicting the LRU item if over capacity.\"\"\"\n        if key in self._map:\n            node: Node = self._map[key]\n"
+    },
+    {
+      "prompt": "operations",
+      "label": "qwen4-marlin-single",
+      "concurrency": 1,
+      "prompt_tokens": 66,
+      "output_tokens": 512,
+      "ttft_seconds": 0.1406942080357112,
+      "elapsed_seconds": 12.590875791036524,
+      "decode_tokens_per_second": 41.045196381731124,
+      "end_to_end_tokens_per_second": 40.66436747509606,
+      "finish_reason": "length",
+      "response": "# Kubernetes Resource Management During Rolling Deployments of Stateful Inference Services\n\n## The Interplay\n\nWhen you deploy a stateful inference service\u2014say, a model server holding a 4 GB model in GPU memory\u2014Kubernetes orchestrates a delicate dance between four mechanisms. Understanding their interaction is critical to avoiding downtime.\n\n**Resource requests** reserve a minimum allocation on a node. The scheduler uses this value to decide where pods land. **Resource limits** cap actual usage; exceeding a memory limit triggers an OOMKill, while exceeding a CPU limit causes throttling. **Readiness probes** gate traffic: a pod won't receive requests until its probe passes. **Graceful shutdown** (controlled by `terminationGracePeriodSeconds`) gives the old pod time to finish in-flight requests before being killed.\n\nDuring a rolling deployment, these mechanisms interact sequentially. The new pod must be *scheduled* (requests), *initialized* (limits must accommodate model loading), *declared ready* (readiness probe), and only then does the old pod begin *termination* (graceful shutdown). If any step stalls, the deployment hangs.\n\n## Concrete Example\n\n```yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: inference-service\nspec:\n  replicas: 3\n  strategy:\n    rollingUpdate:\n      maxSurge: 1\n      maxUnavailable: 0\n  selector:\n    matchLabels:\n      app: inference\n  template:\n    spec:\n      terminationGracePeriodSeconds: 60\n      containers:\n      - name: model-server\n        image: registry/inference:v2\n        resources:\n          requests:\n            memory: \"6Gi\"\n            cpu: \"2\"\n            nvidia.com/gpu: 1\n          limits:\n            memory: \"8Gi\"\n            cpu: \"4\"\n            nvidia.com/gpu: 1\n        readinessProbe:\n          httpGet:\n            path: /health/ready\n            port: 8080\n          initialDelaySeconds: 15\n          periodSeconds: 5\n          failureThreshold: 3\n        lifecycle:\n          preStop:\n            exec:\n              command: [\"/bin/sh\", \"-c\", \"curl -X POST localhost:8080/drain && sleep 10\"]\n```\n\nHere's what happens: the new pod requests 6"
+    },
+    {
+      "prompt": "reasoning",
+      "label": "qwen4-marlin-single",
+      "concurrency": 1,
+      "prompt_tokens": 77,
+      "output_tokens": 512,
+      "ttft_seconds": 0.1435637500253506,
+      "elapsed_seconds": 15.299702749995049,
+      "decode_tokens_per_second": 33.71622194169113,
+      "end_to_end_tokens_per_second": 33.46470244333118,
+      "finish_reason": "length",
+      "response": "# Benchmarking Local LLM Inference Servers for Coding Assistants\n\n## Why a Custom Benchmark Matters\n\nGeneric leaderboards won't tell you whether Server A handles your team's 4K-token refactoring requests faster than Server B under concurrent load. A purpose-built benchmark isolates the dimensions that actually affect developer experience: latency, throughput, quality, and resource efficiency.\n\n## Defining the Five Measurement Dimensions\n\n**1. Input Processing (Prefill Latency)**\nMeasure the time from request submission to the first output token. This captures prompt ingestion, tokenization, and KV-cache initialization. Use prompts of varying lengths\u2014256, 1K, 4K, and 16K tokens\u2014to expose differences in attention implementation and memory bandwidth utilization.\n\n**2. Output Generation (Decode Throughput)**\nMeasure tokens-per-second during generation, separate from prefill. Fix the output length (e.g., 512 tokens) and subtract prefill time from total latency. Run each prompt five times and report median plus standard deviation to dampen variance from thermal throttling or background processes.\n\n**3. Concurrency and Scheduling**\nFire N simultaneous requests (N = 1, 4, 8, 16, 32) using a fixed prompt set and record per-request latency and aggregate throughput. This reveals how each server batches requests, manages the KV cache under pressure, and handles queueing. Plot throughput-vs-concurrency curves; the knee of the curve tells you the saturation point.\n\n**4. Caching Behavior**\nTest three scenarios: cold cache (unique prompts), warm cache (identical prompts repeated), and prefix-shared cache (prompts sharing a common system prompt but differing in user code). Measure whether the server reuses KV-cache blocks across requests. A server that exploits prefix caching will show dramatically lower prefill latency on the third scenario.\n\n**5. Answer Quality**\nLatency without correctness is meaningless. Use a curated set of 50\u2013100 coding tasks (function completion, bug fixes, test generation) with deterministic or semi-deterministic ground truth. Score outputs using two metrics: (a) pass@1 on unit tests for tasks with executable verification, and (b) a rubric-based LLM-as-judge score for open-ended tasks, using a fixed, powerful judge model to ensure consistency.\n\n## Reproducible Measurement Steps\n\n1. **Pin the environment.** Record OS kernel version, CUDA driver, GPU model"
+    }
+  ],
+  "wall_seconds": 39.2477242500172,
+  "aggregate_end_to_end_tokens_per_second": 39.13602710351612
+}

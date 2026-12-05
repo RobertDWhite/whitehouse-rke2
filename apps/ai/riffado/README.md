@@ -17,7 +17,7 @@ https://github.com/riffado/riffado (AGPL-3.0).
 | `summary-llm` | Deployment (nginx) | Summary proxy in front of `qwen-flash` on the GB10. See below. |
 | Audio + backups | NFS `10.100.1.20:/volume1/Personal`, subPaths `Riffado/audio`, `Riffado/db-backups` | Permanent storage on the NAS, same share Gramps uses. |
 
-Summaries use `qwen3.6-35b-a3b` on the GB10 through `summary-llm`.
+Summaries use `qwen4-35b-a3b` on the GB10 through `summary-llm`.
 
 ## Why speaches is on node-50 and not the GB10
 
@@ -36,7 +36,7 @@ comfyui/invokeai/ollama-5090/immich-ml.
    - Transcription: base URL `http://speaches.riffado.svc.cluster.local:8000/v1`,
      model `deepdml/faster-whisper-large-v3-turbo-ct2`, any non-empty API key.
    - Summaries (Custom): base URL `http://summary-llm.riffado.svc.cluster.local:8000/v1`,
-     model `qwen3.6-35b-a3b`, any non-empty API key.
+     model `qwen4-35b-a3b`, any non-empty API key.
 3. Connect Plaud with the email OTP flow (Google/Apple sign-in accounts need the
    Connector extension instead, see upstream docs).
 
@@ -44,7 +44,7 @@ Secrets (`11-secret.sops.yaml`): `POSTGRES_PASSWORD`, `DATABASE_URL`,
 `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`. Losing `ENCRYPTION_KEY` loses every
 stored token/API key/transcript, so it is in the SOPS file and nowhere else.
 
-## Summaries (Qwen3.6 on the GB10)
+## Summaries (Qwen4 on the GB10)
 
 Summaries ran on `qwen3.8:27b` through `ollama-router`, which sends that model
 to the Mac mini first. On 2026-11-15 the Mac's runner hung, and with no copy on

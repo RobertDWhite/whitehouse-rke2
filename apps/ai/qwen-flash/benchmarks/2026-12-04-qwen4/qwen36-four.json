@@ -1,0 +1,73 @@
+{
+  "label": "qwen36-four",
+  "concurrency": 4,
+  "warmup": {
+    "prompt": "warmup",
+    "label": "qwen36-four",
+    "concurrency": 4,
+    "prompt_tokens": 25,
+    "output_tokens": 512,
+    "ttft_seconds": 0.0681567499996163,
+    "elapsed_seconds": 4.4263059590011835,
+    "decode_tokens_per_second": 117.36579477023818,
+    "end_to_end_tokens_per_second": 115.6720761606672,
+    "finish_reason": "length",
+    "response": "A **Binary Search Tree (BST)** is a specialized data structure based on binary trees, where each node has at most two children, referred to as the left child and the right child. It is defined by a specific ordering property that makes searching, inserting, and deleting elements efficient.\n\n### Core Property\nFor any given node:\n- All values in the **left subtree** are **less than** the node\u2019s value.\n- All values in the **right subtree** are **greater than** the node\u2019s value.\n- Both left and right subtrees must also be binary search trees.\n\nThis property allows for **O(log n)** average-case time complexity for most operations, assuming the tree is balanced.\n\n---\n\n### Key Operations\n\n1. **Search**\n   - Start at the root.\n   - If the target value equals the current node\u2019s value, return the node.\n   - If the target is less, move to the left child.\n   - If the target is greater, move to the right child.\n   - Repeat until the value is found or a null pointer is reached.\n\n2. **Insertion**\n   - Begin at the root and traverse down the tree using the same logic as search.\n   - When a null position is reached, insert the new node there.\n   - The new node is always added as a leaf to maintain the BST property.\n\n3. **Deletion**\n   Deletion is the most complex operation and involves three cases:\n   - **Case 1: Node is a leaf** (no children). Simply remove the node.\n   - **Case 2: Node has one child**. Replace the node with its child.\n   - **Case 3: Node has two children**. Find the **in-order successor** (the smallest value in the right subtree) or the **in-order predecessor** (the largest value in the left subtree), copy its value to the node to be deleted, and then delete the successor/predecessor node (which will fall into Case 1 or 2).\n\n---\n\n### Advantages and Limitations\n- **Advantages**: Efficient for dynamic datasets where frequent insertions and deletions occur. In-order traversal yields sorted data.\n- **Limitations**: Performance degrades to **O(n)** in the worst case if the tree becomes unbalanced (e.g., inserting sorted data creates a linked-list-like structure). To mitigate this, self-balancing variants like **"
+  },
+  "results": [
+    {
+      "prompt": "coding",
+      "label": "qwen36-four",
+      "concurrency": 4,
+      "prompt_tokens": 62,
+      "output_tokens": 512,
+      "ttft_seconds": 0.24368712498107925,
+      "elapsed_seconds": 7.704842915991321,
+      "decode_tokens_per_second": 69.14138554784219,
+      "end_to_end_tokens_per_second": 66.4517116808896,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation in Python\n\nThe Least Recently Used (LRU) cache is a fundamental data structure used to manage memory efficiently by evicting the least recently accessed item when the cache reaches its capacity. This implementation uses a combination of a doubly linked list and a hash map to achieve O(1) time complexity for both `get` and `put` operations.\n\n## Implementation\n\n```python\nfrom typing import Optional, Tuple\n\nclass Node:\n    \"\"\"Doubly linked list node to store key-value pairs.\"\"\"\n    def __init__(self, key: int, value: int):\n        self.key = key\n        self.value = value\n        self.prev: Optional['Node'] = None\n        self.next: Optional['Node'] = None\n\nclass LRUCache:\n    \"\"\"\n    LRU Cache implementation with O(1) get and put operations.\n    \n    Invariants:\n    1. The doubly linked list maintains access order: most recently used items \n       are at the head (right after dummy head), least recently used at the tail \n       (right before dummy tail).\n    2. The hash map (cache) maps keys to nodes, ensuring O(1) lookup.\n    3. The size of the cache never exceeds the specified capacity.\n    4. When capacity is reached, the least recently used item (just before dummy tail) \n       is evicted before adding a new item.\n    \"\"\"\n    \n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be positive\")\n        self.capacity: int = capacity\n        self.cache: dict[int, Node] = {}\n        \n        # Dummy head and tail nodes to simplify edge cases\n        self.head: Node = Node(0, 0)  # Dummy head\n        self.tail: Node = Node(0, 0)  # Dummy tail\n        self.head.next = self.tail\n        self.tail.prev = self.head\n        self.size: int = 0\n    \n    def _add_to_head(self, node: Node) -> None:\n        \"\"\"Add a node right after the dummy head (most recently used position).\"\"\"\n        node.prev = self.head\n        node.next = self.head.next\n        self.head.next.prev = node\n        self.head.next = node\n    \n    def _remove_node(self, node: Node) -> None:\n       "
+    },
+    {
+      "prompt": "operations",
+      "label": "qwen36-four",
+      "concurrency": 4,
+      "prompt_tokens": 55,
+      "output_tokens": 512,
+      "ttft_seconds": 0.24344508303329349,
+      "elapsed_seconds": 9.280259958002716,
+      "decode_tokens_per_second": 56.55877304003672,
+      "end_to_end_tokens_per_second": 55.17086830724857,
+      "finish_reason": "length",
+      "response": "In a Kubernetes rolling deployment of a stateful inference service, the interplay between resource management and lifecycle signals is critical to maintaining service availability and preventing node instability. Unlike stateless web services, inference models often require significant memory and CPU to load, and they cannot simply drop active requests during shutdown.\n\n**Resource Requests and Limits** form the foundation of scheduling and stability. The `requests` value tells the scheduler where to place the pod, ensuring the node has enough capacity to load the model. The `limits` value acts as a hard ceiling, preventing a single pod from consuming all node resources and causing an Out-Of-Memory (OOM) kill. In inference services, the memory limit must be set slightly higher than the model size plus overhead to avoid premature termination.\n\n**Readiness Probes** ensure traffic is only routed to pods that are fully initialized. For a stateful service, this is vital because the model loading process can take minutes. If a readiness probe returns success before the model is in memory, the load balancer will send requests to an uninitialized pod, resulting in latency spikes or errors.\n\n**Graceful Shutdown** is the final piece of the puzzle. When Kubernetes decides to terminate a pod (during a rollout or node drain), it sends a `SIGTERM` signal. The application must catch this signal, stop accepting new requests, and finish processing existing ones before exiting. If the application exits immediately upon `SIGTERM`, active inference requests will fail.\n\n### Concrete Example\n\nConsider a PyTorch-based inference service. The deployment strategy is set to `RollingUpdate` with `maxSurge: 1` and `maxUnavailable: 0`.\n\n1.  **Scheduling**: The scheduler places the new pod on a node with sufficient CPU/Memory based on `requests`.\n2.  **Initialization**: The pod starts. The readiness probe checks a specific endpoint (e.g., `/health/ready`). The application code loads the model into memory. Only when the model is ready does the endpoint return `200 OK`.\n3.  **Traffic Shift**: Once the new pod is ready, the Service updates its endpoints. Traffic begins flowing to the new pod.\n4.  **Termination**: Kubernetes marks the old pod for deletion. It sends `SIGTERM`.\n5.  **Graceful Exit**: The application catches `SIGTERM`, sets a flag to reject new requests, and waits for in-flight requests to complete. After a timeout (defined by `terminationGrace"
+    },
+    {
+      "prompt": "reasoning",
+      "label": "qwen36-four",
+      "concurrency": 4,
+      "prompt_tokens": 66,
+      "output_tokens": 512,
+      "ttft_seconds": 0.24318762501934543,
+      "elapsed_seconds": 9.42474454198964,
+      "decode_tokens_per_second": 55.66757712518126,
+      "end_to_end_tokens_per_second": 54.32507987021924,
+      "finish_reason": "length",
+      "response": "Designing a fair benchmark for local language model (LLM) inference servers requires a modular architecture that isolates specific performance metrics. To accurately compare two servers\u2014let\u2019s call them Server A and Server B\u2014without conflating variables, we must decouple input processing, output generation, concurrency handling, caching mechanisms, and answer quality. This separation ensures that observed differences stem from the server\u2019s core inference engine rather than peripheral optimizations or external noise.\n\n**1. Input Processing and Output Generation**\nThe benchmark must measure the time from receiving a raw text prompt to the first token generation (Time to First Token, TTFT) and the total time to complete the response (Time to Completion). To isolate input processing, the benchmark should pre-process all prompts into tokenized inputs before sending them to the server, eliminating variations in tokenizer efficiency between the two systems. For output generation, the metric is strictly the latency of the autoregressive decoding process. It is crucial to fix the model architecture, weights, and quantization level across both servers. Any difference in TTFT or throughput must be attributed to the server\u2019s scheduling algorithm, memory management, or kernel optimizations, not the model itself.\n\n**2. Concurrency and Load Testing**\nConcurrency benchmarks should simulate real-world usage patterns rather than simple sequential requests. Use a load generator (like Locust or k6) to send concurrent requests with varying degrees of parallelism. Measure requests per second (RPS) and latency percentiles (p50, p95, p99) under increasing load. A fair test requires identical hardware resources (CPU, GPU, RAM) and identical network configurations. Crucially, the benchmark must account for \"tail latency\"\u2014the slowest responses\u2014as these often indicate resource contention or garbage collection pauses in the server software. To ensure fairness, both servers should be tested on the same physical machine or identical virtual machines to eliminate hardware variability.\n\n**3. Caching Mechanisms**\nCaching significantly impacts performance, especially for repeated queries. The benchmark should include a \"cache hit\" scenario where identical prompts are sent repeatedly. Measure the latency reduction when a cache hit occurs versus a cache miss. However, to isolate the caching layer, the benchmark must distinguish between prompt caching (reusing key-value pairs from previous requests) and output caching (storing full responses). A fair comparison requires both servers to have caching enabled with identical cache sizes and eviction policies. If one server uses a more sophisticated caching strategy (e.g., prefix caching), this should be noted as"
+    },
+    {
+      "prompt": "coding",
+      "label": "qwen36-four",
+      "concurrency": 4,
+      "prompt_tokens": 62,
+      "output_tokens": 512,
+      "ttft_seconds": 0.23317954200319946,
+      "elapsed_seconds": 7.462422500015236,
+      "decode_tokens_per_second": 70.73609832707545,
+      "end_to_end_tokens_per_second": 68.61042777984692,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation in Python\n\nThe Least Recently Used (LRU) cache is a fundamental data structure in computer science, widely used in operating systems, web browsers, and database management systems. Its primary purpose is to maintain a fixed-size cache where the least recently accessed items are evicted when the cache reaches its capacity. This ensures that the most frequently or recently used items remain in memory, optimizing performance for repeated access patterns.\n\n## Implementation\n\nBelow is a complete, type-annotated implementation of an LRU cache using a doubly linked list and a hash map. This combination allows both `get` and `put` operations to run in O(1) time complexity.\n\n```python\nfrom typing import Optional, Tuple\n\nclass Node:\n    \"\"\"A node in the doubly linked list.\"\"\"\n    def __init__(self, key: int, value: int):\n        self.key = key\n        self.value = value\n        self.prev: Optional['Node'] = None\n        self.next: Optional['Node'] = None\n\nclass LRUCache:\n    \"\"\"\n    An LRU Cache with O(1) get and put operations.\n    \n    Invariants:\n    1. The cache size never exceeds capacity.\n    2. The most recently accessed item is always at the head (right after dummy head).\n    3. The least recently used item is always at the tail (right before dummy tail).\n    4. All keys in the cache are unique.\n    \"\"\"\n    \n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be positive\")\n        self.capacity = capacity\n        self.cache: dict[int, Node] = {}\n        \n        # Dummy head and tail nodes to simplify edge cases\n        self.head = Node(0, 0)  # Dummy head\n        self.tail = Node(0, 0)  # Dummy tail\n        self.head.next = self.tail\n        self.tail.prev = self.head\n        self.size = 0\n\n    def _remove(self, node: Node) -> None:\n        \"\"\"Remove a node from the doubly linked list.\"\"\"\n        prev_node = node.prev\n        next_node = node.next\n        prev_node.next = next_node\n        next_node.prev = prev_node\n\n    def _add_to_front(self, node: Node) -> None:\n        \"\"\"Add a node right after the"
+    }
+  ],
+  "wall_seconds": 9.4327724170289,
+  "aggregate_end_to_end_tokens_per_second": 217.11538341609554
+}

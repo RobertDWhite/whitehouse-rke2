@@ -28,7 +28,7 @@ STEP = int(os.environ.get("STEP", "30"))
 NEMOTRON = os.environ.get("NEMOTRON_URL", "http://nemotron-transcribe.riffado.svc.cluster.local")
 NEMOTRON_KEY = os.environ.get("NEMOTRON_API_KEY", "")
 LLM = os.environ.get("LLM_URL", "http://qwen-flash.qwen-flash.svc.cluster.local:8000/v1")
-LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3.6-35b-a3b")
+LLM_MODEL = os.environ.get("LLM_MODEL", "qwen4-35b-a3b")
 CAPTION_WORKERS = int(os.environ.get("CAPTION_WORKERS", "4"))
 VIDEO_EXT = (".mov", ".mp4", ".m4v", ".avi", ".mkv", ".mpg", ".dv")
 

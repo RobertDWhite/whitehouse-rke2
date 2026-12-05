@@ -1,0 +1,73 @@
+{
+  "label": "qwen4-four",
+  "concurrency": 4,
+  "warmup": {
+    "prompt": "warmup",
+    "label": "qwen4-four",
+    "concurrency": 4,
+    "prompt_tokens": 36,
+    "output_tokens": 512,
+    "ttft_seconds": 0.10071883304044604,
+    "elapsed_seconds": 11.819602958043106,
+    "decode_tokens_per_second": 43.605715668343905,
+    "end_to_end_tokens_per_second": 43.3178679366374,
+    "finish_reason": "length",
+    "response": "# Binary Search Tree (BST)\n\nA **binary search tree** is a rooted binary tree data structure where each node satisfies the following property:\n\n- All values in the **left subtree** are *less than* the node's value.\n- All values in the **right subtree** are *greater than* the node's value.\n- Both left and right subtrees are themselves binary search trees.\n\nThis ordering allows for efficient searching, insertion, and deletion \u2014 typically **O(log n)** in a balanced tree.\n\n---\n\n## Core Operations\n\n### 1. Search\nStart at the root. At each node, compare the target value:\n- If it matches \u2192 return the node.\n- If it's smaller \u2192 move left.\n- If it's larger \u2192 move right.\n\nStop when the value is found or a null child is reached (value not found).\n\n### 2. Insertion\nFollow the same path as a search. When you reach a null child, place the new node there.\n\n### 3. Deletion\nThree cases:\n1. **Leaf node** \u2014 simply remove it.\n2. **One child** \u2014 replace the node with its child.\n3. **Two children** \u2014 replace the node's value with its **in-order successor** (smallest value in the right subtree) or **in-order predecessor** (largest value in the left subtree), then delete that successor/predecessor node (which will have at most one child).\n\n---\n\n## Example\n\n```\n        8\n       / \\\n      3   10\n     / \\    \\\n    1   6    14\n       / \\   /\n      4   7 13\n```\n\nSearching for `7`: start at 8 \u2192 go left to 3 \u2192 go right to 6 \u2192 go right to 7 \u2713\n\n---\n\n## Key Considerations\n\n| Aspect | Detail |\n|---|---|\n| **Average time complexity** | O(log n) for search, insert, delete |\n| **Worst-case time complexity** | O(n) \u2014 occurs when the tree becomes degenerate (essentially a linked list) |\n| **Balanced variants** | AVL trees, Red-Black trees \u2014 automatically rebalance to maintain O(log n) |\n| **In-order traversal** | Yields values in sorted order |\n\nA BST is most useful when"
+  },
+  "results": [
+    {
+      "prompt": "coding",
+      "label": "qwen4-four",
+      "concurrency": 4,
+      "prompt_tokens": 73,
+      "output_tokens": 512,
+      "ttft_seconds": 0.23490695795044303,
+      "elapsed_seconds": 14.795090458006598,
+      "decode_tokens_per_second": 35.095979188102426,
+      "end_to_end_tokens_per_second": 34.606074322642826,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation in Python\n\n## Core Concept\n\nAn LRU (Least Recently Used) cache evicts the least recently accessed item when it exceeds capacity. Both `get` and `put` operations must run in **O(1)** time.\n\n## Implementation\n\n```python\nfrom collections import OrderedDict\nfrom typing import Generic, TypeVar, Optional\n\nK = TypeVar(\"K\")\nV = TypeVar(\"V\")\n\n\nclass LRUCache(Generic[K, V]):\n    \"\"\"\n    Least Recently Used cache with O(1) get and put.\n\n    Invariants:\n        1. len(cache) <= capacity at all times.\n        2. Items are ordered by recency: most-recently-used first.\n        3. Every get/put moves the accessed key to the front.\n        4. Eviction always removes the last item (least recently used).\n    \"\"\"\n\n    def __init__(self, capacity: int) -> None:\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be a positive integer\")\n        self._capacity: int = capacity\n        self._cache: OrderedDict[K, V] = OrderedDict()\n\n    def get(self, key: K) -> Optional[V]:\n        \"\"\"Return the value for key, or None if not present.\n        Marks the key as most recently used.\"\"\"\n        if key not in self._cache:\n            return None\n        self._cache.move_to_end(key, last=False)\n        return self._cache[key]\n\n    def put(self, key: K, value: V) -> None:\n        \"\"\"Insert or update key-value pair. Evicts LRU item if over capacity.\"\"\"\n        if key in self._cache:\n            self._cache.move_to_end(key, last=False)\n            self._cache[key] = value\n            return\n        if len(self._cache) >= self._capacity:\n            self._cache.popitem(last=True)  # Remove least recently used\n        self._cache[key] = value\n\n    def __len__(self) -> int:\n        return len(self._cache)\n\n    def __contains__(self, key: K) -> bool:\n        return key in self._cache\n```\n\n## Invariants Explained\n\n| Invariant | Guarantee |\n|-----------|-----------|\n| Size bound | Cache never exceeds `capacity` entries |\n| Rec"
+    },
+    {
+      "prompt": "operations",
+      "label": "qwen4-four",
+      "concurrency": 4,
+      "prompt_tokens": 66,
+      "output_tokens": 512,
+      "ttft_seconds": 0.23474566696677357,
+      "elapsed_seconds": 16.345026333990972,
+      "decode_tokens_per_second": 31.71911693681429,
+      "end_to_end_tokens_per_second": 31.32451361887679,
+      "finish_reason": "length",
+      "response": "# Kubernetes Resource Management During Rolling Deployments of Stateful Inference Services\n\n## The Interplay of Core Mechanisms\n\nWhen you deploy a stateful inference service\u2014say, a model server holding 4 GB of weights in GPU memory\u2014Kubernetes must coordinate several mechanisms to avoid downtime. Resource requests and limits determine scheduling and runtime boundaries. Readiness probes control traffic flow. Graceful shutdown (via `terminationGracePeriodSeconds` and pre-stop hooks) ensures in-flight requests complete before pod termination. During a rolling deployment, these mechanisms form a carefully ordered lifecycle: new pods are scheduled based on resource requests, marked ready only after loading model weights, receive traffic, and eventually old pods drain connections before shutting down.\n\n## Concrete Example\n\nConsider a Triton Inference Server deployment with the following configuration:\n\n```yaml\ncontainers:\n- name: inference\n  image: triton-server:2.40\n  resources:\n    requests:\n      memory: \"8Gi\"\n      nvidia.com/gpu: 1\n    limits:\n      memory: \"12Gi\"\n      nvidia.com/gpu: 1\n  readinessProbe:\n    httpGet:\n      path: /v2/health/ready\n      port: 8000\n    initialDelaySeconds: 10\n    periodSeconds: 5\n    failureThreshold: 3\n  lifecycle:\n    preStop:\n      exec:\n        command: [\"/bin/sh\", \"-c\", \"sleep 15\"]\nterminationGracePeriodSeconds: 60\n```\n\nThe rolling update strategy uses `maxSurge: 1` and `maxUnavailable: 0`, meaning Kubernetes spins up one new pod before terminating any old pod.\n\n## Lifecycle Walkthrough\n\n1. **Scheduling**: The new pod is scheduled only on a node with an available GPU and 8 Gi of allocatable memory. If no node qualifies, the deployment stalls with a `Pending` pod.\n\n2. **Startup and readiness**: The container starts, loads model weights (taking ~45 seconds), and the readiness probe begins polling after 10 seconds. Until the probe succeeds, the pod receives no traffic. This prevents the classic failure where a pod is \"running\" but cannot serve requests.\n\n3. **Traffic shift**: Once ready, the service endpoint includes the new pod. Simultaneously, Kubernetes begins terminating old pods. The `preStop` hook sleeps for 1"
+    },
+    {
+      "prompt": "reasoning",
+      "label": "qwen4-four",
+      "concurrency": 4,
+      "prompt_tokens": 77,
+      "output_tokens": 512,
+      "ttft_seconds": 0.21253941702889279,
+      "elapsed_seconds": 17.250039375037886,
+      "decode_tokens_per_second": 29.993223717787995,
+      "end_to_end_tokens_per_second": 29.681091669906724,
+      "finish_reason": "length",
+      "response": "# Benchmarking Local LLM Inference Servers for Coding Assistants\n\n## Defining the Scope\n\nComparing two local inference servers\u2014say, one running llama.cpp and another running vLLM\u2014requires a benchmark that isolates the variables that actually matter for a coding assistant workflow. A coding assistant doesn't just generate text; it processes long context windows, produces structured code, handles repeated prompts, and must respond quickly enough to feel interactive. A single \"tokens per second\" number tells you almost nothing useful. You need a multi-dimensional benchmark that separates five distinct performance axes.\n\n## 1. Input Processing (Prefill Phase)\n\nThe prefill phase measures how long each server takes to ingest and process the prompt before generating its first output token. This matters enormously for coding assistants because prompts often include large context windows\u2014entire files, multi-file diffs, or conversation history.\n\n**Measurement steps:** Send prompts of controlled length (512, 2K, 8K, 32K tokens) using a tokenizer both servers share or normalize against. Measure time-to-first-token (TTFT) with output generation disabled or capped at one token. Run each prompt length 20 times, discard the first three runs as warmup, and report mean and standard deviation. Use `hyperfine` or a custom Python harness with `requests` and precise timestamps. Ensure the KV cache is cold between runs by restarting the server or sending a cache-flush command if available.\n\n## 2. Output Generation (Decode Phase)\n\nOnce prefill completes, the decode phase generates tokens sequentially. This is where throughput differences between servers typically emerge.\n\n**Measurement steps:** Use prompts that reliably produce 200\u2013500 tokens of output. Measure total generation time and calculate tokens per second. Test at batch size 1 (single user) first, then revisit under concurrency. Use the same model weights and quantization level on both servers\u2014this is non-negotiable. If one server doesn't support the exact quantization format, use the closest equivalent and document the discrepancy.\n\n## 3. Concurrency and Throughput\n\nCoding assistants often serve multiple users or handle parallel requests (autocomplete, chat, inline edits simultaneously). Benchmark how each server degrades under load.\n\n**Measurement steps:** Use a load generator like `locust` or a custom `asyncio` harness. Ramp from 1 to 32 concurrent requests in steps of 4. At each level, send a mix of short"
+    },
+    {
+      "prompt": "coding",
+      "label": "qwen4-four",
+      "concurrency": 4,
+      "prompt_tokens": 73,
+      "output_tokens": 512,
+      "ttft_seconds": 0.2343397500226274,
+      "elapsed_seconds": 14.098526082991157,
+      "decode_tokens_per_second": 36.85835901549958,
+      "end_to_end_tokens_per_second": 36.31585294704605,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation in Python\n\n## Core Concept\n\nAn LRU (Least Recently Used) cache evicts the oldest-accessed item when it exceeds capacity. We use a **doubly-linked list** paired with a **hash map** to achieve O(1) time for both `get` and `put`.\n\n## Implementation\n\n```python\nfrom typing import Optional\n\n\nclass _Node:\n    \"\"\"Doubly-linked list node holding a single cache entry.\"\"\"\n\n    __slots__ = (\"key\", \"value\", \"prev\", \"next\")\n\n    def __init__(self, key: int = -1, value: int = -1) -> None:\n        self.key: int = key\n        self.value: int = value\n        self.prev: Optional[_Node] = None\n        self.next: Optional[_Node] = None\n\n\nclass LRUCache:\n    \"\"\"\n    Least Recently Used cache with O(1) get and put.\n\n    Invariants:\n        1. Every key in the map corresponds to exactly one node in the list.\n        2. The list is ordered from most-recently-used (head) to\n           least-recently-used (tail).\n        3. len(map) <= capacity is always maintained.\n        4. Sentinel nodes at head and tail eliminate null-check branches.\n    \"\"\"\n\n    def __init__(self, capacity: int) -> None:\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be positive\")\n        self._capacity: int = capacity\n        self._map: dict[int, _Node] = {}\n\n        # Sentinel nodes simplify insertion/deletion logic.\n        self._head: _Node = _Node()  # most-recently-used side\n        self._tail: _Node = _Node()  # least-recently-used side\n        self._head.next = self._tail\n        self._tail.prev = self._head\n\n    # ------------------------------------------------------------------ #\n    # Public API\n    # ------------------------------------------------------------------ #\n\n    def get(self, key: int) -> int:\n        \"\"\"Return the value for *key*, or -1 if not present.\"\"\"\n        node = self._map.get(key)\n        if node is None:\n            return -1\n        # Move node to front \u2014 it is now the most recently used.\n        self._remove(node)\n        self._add"
+    }
+  ],
+  "wall_seconds": 17.2586949999677,
+  "aggregate_end_to_end_tokens_per_second": 118.66482373110091
+}

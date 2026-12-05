@@ -1,0 +1,60 @@
+{
+  "label": "qwen4-long",
+  "concurrency": 1,
+  "warmup": {
+    "prompt": "warmup",
+    "label": "qwen4-long",
+    "concurrency": 1,
+    "prompt_tokens": 36,
+    "output_tokens": 512,
+    "ttft_seconds": 0.10602316702716053,
+    "elapsed_seconds": 12.7426077920245,
+    "decode_tokens_per_second": 40.439072841119284,
+    "end_to_end_tokens_per_second": 40.180158438248164,
+    "finish_reason": "length",
+    "response": "# Binary Search Tree (BST)\n\n## What Is It?\n\nA **binary search tree** is a rooted binary tree data structure where each node satisfies the following property:\n\n- All values in the **left subtree** are **less than** the node's value.\n- All values in the **right subtree** are **greater than** the node's value.\n- Both left and right subtrees are themselves valid BSTs.\n\nThis ordering allows for efficient searching, insertion, and deletion \u2014 typically **O(log n)** time in a balanced tree.\n\n---\n\n## Core Operations\n\n### 1. Search\nStart at the root and compare the target value to the current node:\n- If it matches \u2192 found.\n- If the target is **smaller** \u2192 move left.\n- If the target is **larger** \u2192 move right.\n\nRepeat until the value is found or a null node is reached.\n\n```\nExample: Search for 7 in a BST\n         8\n        / \\\n       3   10\n      / \\    \\\n     1   6    14\n        / \\\n       4   7\n\n8 > 7 \u2192 go left\n3 < 7 \u2192 go right\n6 < 7 \u2192 go right\nFound 7 \u2713\n```\n\n### 2. Insert\nFollow the same path as a search. When you reach a null position, place the new node there.\n\n### 3. Delete\nThree cases arise:\n\n| Case | Description | Action |\n|------|-------------|--------|\n| **Leaf node** | No children | Simply remove it |\n| **One child** | Only left or right child | Replace node with its child |\n| **Two children** | Both subtrees exist | Replace the node's value with its **in-order successor** (smallest value in the right subtree), then recursively delete that successor |\n\n---\n\n## Key Properties\n\n- **In-order traversal** of a BST yields values in **sorted order**.\n- **Height** determines performance: a balanced BST has height ~log\u2082(n), but a degenerate (unbalanced) BST can degrade to O(n).\n- Structures like **AVL trees** and **Red-Black trees** extend the basic BST with self-balancing mechanisms to guarantee O(log n) operations.\n\n---\n\n## Complexity Summary\n\n| Operation | Balanced | Worst Case |\n|-----------"
+  },
+  "results": [
+    {
+      "prompt": "coding",
+      "label": "qwen4-long",
+      "concurrency": 1,
+      "prompt_tokens": 35663,
+      "output_tokens": 512,
+      "ttft_seconds": 7.1141374169965275,
+      "elapsed_seconds": 18.585050708963536,
+      "decode_tokens_per_second": 44.547964782266845,
+      "end_to_end_tokens_per_second": 27.54902356833836,
+      "finish_reason": "length",
+      "response": "# LRU Cache Implementation\n\n## Overview\n\nAn LRU (Least Recently Used) cache evicts the least recently accessed item when it exceeds capacity. Below is a clean implementation using a dictionary for O(1) lookups and a doubly-linked list to track access order.\n\n## Implementation\n\n```python\nfrom typing import Optional\n\n\nclass Node:\n    \"\"\"Doubly-linked list node holding a key-value pair.\"\"\"\n\n    def __init__(self, key: int, value: int) -> None:\n        self.key: int = key\n        self.value: int = value\n        self.prev: Optional[\"Node\"] = None\n        self.next: Optional[\"Node\"] = None\n\n\nclass LRUCache:\n    \"\"\"\n    LRU Cache with O(1) get and put operations.\n\n    Invariants:\n      1. Every key in the cache appears exactly once in the linked list.\n      2. The list is ordered from most-recently-used (head) to\n         least-recently-used (tail).\n      3. len(self._map) == number of real nodes between head and tail.\n      4. When len(self._map) exceeds capacity, the tail node is evicted.\n    \"\"\"\n\n    def __init__(self, capacity: int) -> None:\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be positive\")\n        self.capacity: int = capacity\n        self._map: dict[int, Node] = {}\n        # Sentinel nodes simplify edge-case handling\n        self.head: Node = Node(0, 0)\n        self.tail: Node = Node(0, 0)\n        self.head.next = self.tail\n        self.tail.prev = self.head\n\n    # \u2500\u2500 internal helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\n    def _remove(self, node: Node) -> None:\n        \"\"\"Unlink *node* from the list.\"\"\"\n        node.prev.next = node.next  # type: ignore[union-attr]\n        node.next.prev = node.prev  # type: ignore[union-attr]\n\n    def _add_to_front(self, node: Node) -> None:\n        \"\"\"Insert *node* right after head (most-recently-used position).\"\"\"\n        node.next = self.head.next\n        node.prev = self.head\n        self.head.next.prev = node\n        self.head.next = node"
+    },
+    {
+      "prompt": "operations",
+      "label": "qwen4-long",
+      "concurrency": 1,
+      "prompt_tokens": 35656,
+      "output_tokens": 512,
+      "ttft_seconds": 0.3125243340036832,
+      "elapsed_seconds": 15.35603516700212,
+      "decode_tokens_per_second": 33.96870375576869,
+      "end_to_end_tokens_per_second": 33.34193979317092,
+      "finish_reason": "length",
+      "response": "# Kubernetes Resource Requests, Limits, Readiness Probes, and Graceful Shutdown During a Rolling Deployment of a Stateful Inference Service\n\n## How the Four Mechanisms Interact\n\nWhen you roll out a new version of a stateful inference service on Kubernetes, four mechanisms work in concert to maintain availability while pods are replaced. Understanding their interaction is critical because a misconfiguration in any one of them can cascade into downtime, request failures, or resource starvation.\n\n**Resource requests** define the minimum CPU and memory a pod is guaranteed at scheduling time. The scheduler uses these values to decide which node can accommodate the pod. **Resource limits** cap the maximum a pod can consume; exceeding the memory limit triggers an OOMKill, while exceeding the CPU limit causes throttling. For inference services, memory limits must account for model weights loaded into RAM or GPU memory, and CPU limits must accommodate burst traffic during model warm-up.\n\n**Readiness probes** determine when a pod is eligible to receive traffic. During a rolling deployment, the new pod must pass its readiness probe before the orchestrator considers it \"available.\" For a stateful inference service, this probe should verify that the model is fully loaded, the inference endpoint responds correctly, and any required state (such as cached embeddings or session data) is initialized. Until the probe passes, the pod receives no traffic, preventing requests from hitting an unprepared container.\n\n**Graceful shutdown** (controlled by `terminationGracePeriodSeconds` and the `SIGTERM` handler) governs how an existing pod winds down. When a rolling update replaces an old pod, Kubernetes sends SIGTERM, and the application must finish in-flight requests, flush state, and exit cleanly before the grace period expires. If it doesn't, the process receives SIGKILL.\n\nThe interaction sequence during a rolling deployment is: the orchestrator spins up a new pod \u2192 the scheduler places it based on resource requests \u2192 the container starts and loads the model \u2192 the readiness probe begins polling \u2192 once the probe passes, the pod enters the load balancer \u2192 the orchestrator sends SIGTERM to the old pod \u2192 the old pod drains connections and shuts down within the grace period. If the new pod never passes its readiness probe, the old pod remains running, and the deployment stalls.\n\n## Concrete Example\n\nConsider an inference service running a 7 GB language model with the following configuration:\n\n```yaml\nresources:\n  requests:\n    memory: \"8Gi\"\n    cpu: \"2\"\n  limits"
+    },
+    {
+      "prompt": "reasoning",
+      "label": "qwen4-long",
+      "concurrency": 1,
+      "prompt_tokens": 35667,
+      "output_tokens": 512,
+      "ttft_seconds": 0.304015250003431,
+      "elapsed_seconds": 15.381047083006706,
+      "decode_tokens_per_second": 33.893335021593565,
+      "end_to_end_tokens_per_second": 33.28772074078546,
+      "finish_reason": "length",
+      "response": "# Benchmark Design for Comparing Local LLM Inference Servers for Coding Assistants\n\n## Overview\n\nThis benchmark isolates five dimensions of inference server performance\u2014input processing, output generation, concurrency handling, caching behavior, and answer quality\u2014so that two local servers can be compared on equal footing. Each dimension is measured independently, then combined into a composite score weighted by relevance to coding-assistant workloads.\n\n## 1. Input Processing (Prefill Latency)\n\n**What it measures:** Time from request arrival to the first output token, which is dominated by prompt encoding and KV-cache initialization.\n\n**Method:**\n- Construct a fixed set of prompts at three lengths: short (50 tokens), medium (500 tokens), and long (2,000 tokens). Use realistic coding prompts (e.g., \"Given this function, write unit tests\").\n- Send each prompt with `max_tokens=1` to isolate prefill from decode.\n- Measure time-to-first-token (TTFT) using a client-side timestamp around the streaming response.\n- Run 100 iterations per prompt length, discard the first 10 as warm-up, and report p50 and p95.\n\n**Confounders:** Tokenizer differences between servers can shift token counts for identical text. Normalize by measuring wall-clock time rather than tokens-per-second for this phase.\n\n## 2. Output Generation (Decode Throughput)\n\n**What it measures:** Sustained token generation rate after prefill completes.\n\n**Method:**\n- Use the same prompts but set `max_tokens=256`.\n- Record total generation time (TTFT to last token) and compute tokens/second.\n- Run 100 iterations per prompt length; report p50 and p95 throughput.\n- Test with both greedy decoding (temperature=0) and sampling (temperature=0.7) to detect server-specific optimizations.\n\n**Confounders:** Stop-sequence handling and sampling implementation vary. Fix the random seed and use identical sampling parameters. Disable speculative decoding on both servers unless you are explicitly benchmarking that feature.\n\n## 3. Concurrency and Scheduling\n\n**What it measures:** How throughput and latency degrade under parallel load.\n\n**Method:**\n- Use a load generator (e.g., a custom asyncio script) that sends N concurrent requests, where N \u2208 {1, 4, 8, 16, 32}.\n- Each"
+    }
+  ],
+  "wall_seconds": 49.32220983301522,
+  "aggregate_end_to_end_tokens_per_second": 31.14215695525943
+}

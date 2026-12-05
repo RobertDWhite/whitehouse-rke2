@@ -22,7 +22,7 @@ import json, os, re, sys, time, urllib.request
 
 WORK = os.environ.get("WORK", "/work/White")
 LLM = os.environ.get("LLM_URL", "http://qwen-flash.qwen-flash.svc.cluster.local:8000/v1")
-LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3.6-35b-a3b")
+LLM_MODEL = os.environ.get("LLM_MODEL", "qwen4-35b-a3b")
 FORCE = os.environ.get("FORCE") == "1"
 WINDOW_CHARS = 60_000
 VERSION = 2  # bump to redo every tape after changing the prompts or checks
