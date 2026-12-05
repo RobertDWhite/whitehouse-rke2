@@ -107,6 +107,15 @@ spec:
             except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
       ports:
         - {protocol: TCP, port: 443}
+        # Email receipts: IMAP over TLS (993) or STARTTLS (143).
+        - {protocol: TCP, port: 993}
+        - {protocol: TCP, port: 143}
+    # Notifications through Home Assistant's notify service (mobile app push).
+    - to:
+        - ipBlock:
+            cidr: 10.100.1.30/32
+      ports:
+        - {protocol: TCP, port: 8123}
 ---
 # The database and the link host never initiate connections.
 apiVersion: networking.k8s.io/v1

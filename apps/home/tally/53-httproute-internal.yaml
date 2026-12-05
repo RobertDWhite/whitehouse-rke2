@@ -14,11 +14,17 @@ spec:
   hostnames:
     - tally.internal.white.fm
   rules:
-    # Assistant chats run several model/tool rounds; Envoy's 15s default cuts them off.
+    # Assistant chats, recap summaries and mailbox syncs call the local model; Envoy's 15s default cuts them off.
     - matches:
         - path:
             type: PathPrefix
             value: /api/v1/agent
+        - path:
+            type: PathPrefix
+            value: /api/v1/recap
+        - path:
+            type: PathPrefix
+            value: /api/v1/email
       timeouts:
         request: "300s"
         backendRequest: "300s"
