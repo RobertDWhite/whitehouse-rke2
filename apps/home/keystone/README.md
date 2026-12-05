@@ -10,6 +10,8 @@ native face recognition, and license-plate recognition. Image:
 - Keystone address: `keystone-lb` 10.99.5.61 (MetalLB `cluster-only-pool`, Local)
 - Dashboard: https://keystone.internal.white.fm (LAN/tailnet only; no login)
 - Captions: `qwen-flash` (qwen3.6-35b-a3b, thinking off) over the mesh
+- Transcripts (Protect Speech-to-Text): NVIDIA Nemotron 3.5 Transcribe on `riffado/nemotron-transcribe` over the mesh. Its vLLM starts on demand (24 GiB free on node-50's 5090, ~3 min cold, and the adapter unloads Ollama models from the 5090 first), so the first transcript after 10 idle minutes is slow
+- Face Image Enhancement: GFPGAN v1.4 on CPU, unloads after 5 idle minutes
 - State: PVC `keystone-data` (`longhorn-retain`): PostgreSQL, device identity, pins, models
 
 ## Post-quantum coverage
@@ -19,7 +21,7 @@ native face recognition, and license-plate recognition. Image:
 | Keystone → Protect 7442/7443/7444 (control, search, media) | TLS 1.3, leaf pinned | X25519MLKEM768 (OpenSSL 3.5 default; Protect supports it) |
 | Protect → Keystone 8080 (adoption API) | TLS, Python ssl on OpenSSL 3.5 | X25519MLKEM768 preferred |
 | Protect → Keystone 5432 (Find Anything) | TLS 1.3 only | X25519MLKEM768 only (`postgres-pq.sh`) |
-| Keystone → qwen-flash | Linkerd mTLS | X25519MLKEM768 |
+| Keystone → qwen-flash, nemotron-transcribe | Linkerd mTLS | X25519MLKEM768 |
 | Browser → Envoy → Keystone dashboard | Envoy TLS, then Linkerd mTLS | X25519MLKEM768 |
 | Model downloads (Hugging Face, GitHub CDN) | TLS | X25519MLKEM768 where offered; github.com itself has no ML-KEM, so its redirects fall back to X25519 |
 | UDP 10001 discovery | plaintext by protocol | none (MAC/IP/model only, adoption-time) |
