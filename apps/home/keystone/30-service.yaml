@@ -1,0 +1,43 @@
+# Protect expects the AI Key's adoption API (8080) and Find Anything's PostgreSQL (5432)
+# on the address Keystone advertises. Local keeps Protect's real source IP, which both
+# authorize. cluster-only-pool never announces from rke2-node-50, which can't answer
+# Protect's VLAN.
+apiVersion: v1
+kind: Service
+metadata:
+  name: keystone-lb
+  namespace: keystone
+  annotations:
+    metallb.universe.tf/address-pool: cluster-only-pool
+    metallb.universe.tf/loadBalancerIPs: 10.99.5.61
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app: keystone
+  ports:
+    - name: aikey-mgmt
+      port: 8080
+      targetPort: aikey-mgmt
+      protocol: TCP
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
+    - name: discovery
+      port: 10001
+      targetPort: discovery
+      protocol: UDP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keystone
+  namespace: keystone
+spec:
+  selector:
+    app: keystone
+  ports:
+    - name: dashboard
+      port: 8088
+      targetPort: dashboard

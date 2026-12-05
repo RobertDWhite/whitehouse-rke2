@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: keystone
+
+resources:
+  - 00-namespace.yaml
+  - 10-pvc.yaml
+  - 20-deployment.yaml
+  - 30-service.yaml
+  - 40-httproute.yaml
+  - 50-networkpolicy.yaml
+
+generators:
+  - ksops-secret.yaml
+
+configMapGenerator:
+  - name: keystone-config
+    files:
+      - config.yaml=config/config.yaml
+
+images:
+  - name: registry.internal.white.fm/keystone-aio-pq
+    newTag: 0.1.7-2
+    digest: sha256:3a0c20dbc446322a67925d1673896ecd6e478e9b4449e9e2cdf0406e6ad235c6
