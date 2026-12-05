@@ -1,0 +1,440 @@
+{
+  "model": "qwen4-35b-a3b",
+  "thinking": true,
+  "max_tokens": 2048,
+  "results": [
+    {
+      "case": "closure",
+      "passed": false,
+      "expected": {
+        "result": [
+          2,
+          2,
+          2
+        ]
+      },
+      "seconds": 10.59625712496927,
+      "response": {
+        "id": "chatcmpl-5705b016",
+        "object": "chat.completion",
+        "created": 1796457964,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "```json\n{\"result\": [2, 2, 2]}\n```\n\n**Why:** In Python 3, a list comprehension has its own scope, so `i` is a single variable in that scope \u2014 not a fresh one per iteration. Each lambda closes over that *same* variable (late binding), and after the comprehension finishes, `i` holds its final value, `2`. So every lambda returns `2`.\n\n(Contrast: `fs = [lambda: i for i in range(3)]` with `print(fs[0]())` \u2192 `2`. To get `[0, 1, 2]` you'd bind early, e.g. `lambda i=i: i`.)",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "The lambdas capture `i` by reference to the enclosing scope variable. In a list comprehension, `i` is scoped to the comprehension, and each lambda closes over the same variable `i` (the comprehension's scope variable). After the comprehension finishes, `i` = 2. So all lambdas return 2.\n\nWait \u2014 careful. In Python 3, list comprehension has its own scope. The loop variable `i` lives in the comprehension's scope. All lambdas close over that same cell. After the comprehension completes, `i` remains 2 (the comprehension scope retains the variable). So `[f() for f in fs]` gives [2, 2, 2].\n\nYes, [2, 2, 2].\n\nNote: the second list comprehension's `f` is separate scope, doesn't affect.\n\nAnswer: {\"result\": [2, 2, 2]}\n\nBut \"result\" as a list \u2014 presumably the printed output. The print outputs `[2, 2, 2]`. So result: [2, 2, 2]."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 61,
+          "total_tokens": 444,
+          "completion_tokens": 383,
+          "completion_tokens_details": {
+            "reasoning_tokens": 230
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-5dc7e0d4",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "aliasing",
+      "passed": false,
+      "expected": {
+        "result": [
+          [
+            0,
+            1
+          ],
+          [
+            9
+          ],
+          [
+            0,
+            1
+          ]
+        ]
+      },
+      "seconds": 5.653764832997695,
+      "response": {
+        "id": "chatcmpl-2de07130",
+        "object": "chat.completion",
+        "created": 1796457974,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "```json\n{\"result\": [[[0, 1], [9], [0, 1]]]}\n```\n\n**Why:** `[[0]] * 3` creates three references to the *same* inner list, so `a[0].append(1)` mutates all of them \u2192 `[0, 1]`. Then `a[1] = [9]` rebinds only index 1 to a brand-new list, leaving indices 0 and 2 still pointing at the shared `[0, 1]`.",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "a = [[0]] * 3 \u2192 three references to the same list [0].\na[0].append(1) \u2192 the shared list becomes [0, 1].\na[1] = [9] \u2192 replaces the second reference with a new list [9].\na = [[0,1], [9], [0,1]]\n\nPrint: [[0, 1], [9], [0, 1]]\n\nJSON result: list of lists."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 68,
+          "total_tokens": 284,
+          "completion_tokens": 216,
+          "completion_tokens_details": {
+            "reasoning_tokens": 101
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-5dc7e0d4",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "lru",
+      "passed": true,
+      "expected": {
+        "keys": [
+          "A",
+          "D"
+        ],
+        "A": 4
+      },
+      "seconds": 5.4955675000092015,
+      "response": {
+        "id": "chatcmpl-a714bcf8",
+        "object": "chat.completion",
+        "created": 1796457980,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"keys\":[\"A\",\"D\"],\"A\":4}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We need answer JSON only. Need compute LRU capacity 2.\n\nStart empty.\nput(A,1): cache A=1. LRU order least->most: [A].\nput(B,2): [A,B] (A least, B most).\nget(A): access A -> order [B,A] (B least, A most).\nput(C,3): capacity 2, evict least B. Add C. order [A,C] (A least, C most).\nput(A,4): update A value 4, A most recent. order [C,A].\nget(B): B not present. no order change. order [C,A].\nput(D,5): evict least C. Add D. order [A,D].\nFinal keys least-to-most: [\"A\",\"D\"], A=4.\nReturn JSON only."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 91,
+          "total_tokens": 287,
+          "completion_tokens": 196,
+          "completion_tokens_details": {
+            "reasoning_tokens": 183
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-5dc7e0d4",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "binary_search",
+      "passed": true,
+      "expected": {
+        "replacement": "lo = mid + 1",
+        "result": 1
+      },
+      "seconds": 4.413700875011273,
+      "response": {
+        "id": "chatcmpl-7b3054ff",
+        "object": "chat.completion",
+        "created": 1796457985,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"replacement\": \"lo = mid + 1\", \"result\": 1}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "The bug: `lo = mid` should be `lo = mid + 1` (otherwise infinite loop when mid == lo). Let's verify: a=[1,2,2,4], x=2, lower_bound = first index with a[i] >= x = 1.\n\nTrace with fix: lo=0, hi=4. mid=2, a[2]=2 < 2? No \u2192 hi=2. lo=0,hi=2: mid=1, a[1]=2<2? No \u2192 hi=1. lo=0,hi=1: mid=0, a[0]=1<2 yes \u2192 lo=1. lo=1=hi, stop. Result 1. Correct.\n\nJSON only."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 122,
+          "total_tokens": 302,
+          "completion_tokens": 180,
+          "completion_tokens_details": {
+            "reasoning_tokens": 161
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-5dc7e0d4",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "sql_null",
+      "passed": true,
+      "expected": {
+        "not_in": 0,
+        "not_exists": 2
+      },
+      "seconds": 5.306019874988124,
+      "response": {
+        "id": "chatcmpl-eda068a1",
+        "object": "chat.completion",
+        "created": 1796457990,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"not_in\": 0, \"not_exists\": 2}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We need standard SQL semantics (with NULL handling).\n\nA: 1, 2, 3. B: 2, NULL.\n\nQuery 1: NOT IN with subquery containing NULL. For id=1: 1 NOT IN (2, NULL) \u2192 1<>2 AND 1<>NULL \u2192 TRUE AND UNKNOWN \u2192 UNKNOWN \u2192 not returned. For id=2: 2<>2 \u2192 FALSE \u2192 not returned. For id=3: 3<>2 AND 3<>NULL \u2192 UNKNOWN \u2192 not returned. So 0 rows.\n\nQuery 2: NOT EXISTS: for id=1: does B contain id=1? No (2 and NULL; NULL doesn't match). So NOT EXISTS true \u2192 row returned. id=2: exists \u2192 false. id=3: no match \u2192 returned. So 2 rows.\n\nAnswer: {\"not_in\": 0, \"not_exists\": 2}\n\nJSON only."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 106,
+          "total_tokens": 320,
+          "completion_tokens": 214,
+          "completion_tokens_details": {
+            "reasoning_tokens": 198
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-5dc7e0d4",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "deployment",
+      "passed": true,
+      "expected": {
+        "replacement_can_schedule": false,
+        "readiness_restarts_container": false
+      },
+      "seconds": 9.707478832977358,
+      "response": {
+        "id": "chatcmpl-348bb027",
+        "object": "chat.completion",
+        "created": 1796457995,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"replacement_can_schedule\": false, \"readiness_restarts_container\": false}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We need answer JSON only. Need reason. Deployment replicas=1 maxSurge=1 maxUnavailable=0. Only eligible node has exactly one allocatable GPU occupied by existing pod. Each pod requests one GPU. Can a replacement schedule without freeing old GPU? Rolling update with maxSurge=1 maxUnavailable=0 means new pod created before old terminated. Need resources for both pods simultaneously. Node has one GPU occupied by old pod, so new pod cannot schedule unless old GPU freed. But \"replacement\" maybe if old pod is being replaced due to eviction? Let's parse.\n\nQuestion: \"Kubernetes Deployment: replicas=1, maxSurge=1, maxUnavailable=0. The only eligible node has exactly one allocatable GPU, occupied by the existing pod. Each pod requests one GPU. Can a replacement schedule without freeing the old GPU? Does a failed readiness probe itself restart a container? Return JSON only: {\"replacement_can_schedule\": boolean, \"readiness_restarts_container\": boolean}.\"\n\nNeed determine replacement_can_schedule. With maxSurge=1 maxUnavailable=0, during update, new pod is scheduled while old still running. Node has one GPU occupied by existing pod. New pod needs one GPU. Without freeing old GPU, no capacity. So replacement cannot schedule. Unless old pod is unschedulable? \"replacement\" maybe a pod replacement (e.g., after node failure?) But only eligible node has one GPU occupied by existing pod. If existing pod is running, replacement cannot schedule without freeing old GPU. So false.\n\nreadiness_restarts_container: A failed readiness probe does not restart container; it marks pod not ready and removes from service endpoints. Liveness probe restarts container. Readiness failure alone doesn't restart. So false.\n\nNeed JSON only. Ensure booleans lowercase."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 104,
+          "total_tokens": 492,
+          "completion_tokens": 388,
+          "completion_tokens_details": {
+            "reasoning_tokens": 370
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-5dc7e0d4",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "intervals",
+      "passed": true,
+      "expected": {
+        "intervals": [
+          [
+            1,
+            4
+          ],
+          [
+            4,
+            5
+          ],
+          [
+            5,
+            6
+          ],
+          [
+            8,
+            12
+          ]
+        ]
+      },
+      "seconds": 8.884023042046465,
+      "response": {
+        "id": "chatcmpl-b1619b7b",
+        "object": "chat.completion",
+        "created": 1796458005,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "{\"intervals\": [[1,4],[4,5],[5,6],[8,12]]}",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We have half-open intervals [1,4), [4,5), [2,3), [8,10), [9,12), [5,6).\n\nMerge overlapping intervals, but do not merge intervals that only touch (i.e., [1,4) and [4,5) touch at 4 but don't overlap \u2014 they should NOT be merged).\n\nSo we need to merge only when they actually overlap (intersection non-empty, i.e., overlap length > 0).\n\nSort: [1,4), [2,3), [4,5), [5,6), [8,10), [9,12).\n\n- [1,4) and [2,3): overlap \u2192 merge \u2192 [1,4).\n- [1,4) and [4,5): touch only, no overlap \u2192 separate. So [1,4) stays, start new [4,5).\n- [4,5) and [5,6): touch only \u2192 separate.\n- [8,10) and [9,12): overlap \u2192 merge \u2192 [8,12).\n\nResult: [[1,4],[4,5],[5,6],[8,12]].\n\nWait \u2014 but careful: merging [1,4) with [2,3) gives [1,4). Then [4,5) is separate. Then [5,6) separate.\n\nResult: [[1,4],[4,5],[5,6],[8,12]].\n\nHmm, but should [4,5) and [5,6) be merged? They only touch at 5, so no.\n\nAnswer."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 76,
+          "total_tokens": 457,
+          "completion_tokens": 381,
+          "completion_tokens_details": {
+            "reasoning_tokens": 356
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-5dc7e0d4",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    },
+    {
+      "case": "retry",
+      "passed": false,
+      "expected": {
+        "success_probability": 0.875,
+        "expected_attempts": 1.75
+      },
+      "seconds": 12.204675291024614,
+      "response": {
+        "id": "chatcmpl-471f2772",
+        "object": "chat.completion",
+        "created": 1796458014,
+        "model": "qwen4-35b-a3b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "```json\n{\"success_probability\": 0.875, \"expected_attempts\": 1.75}\n```",
+              "refusal": null,
+              "audio": null,
+              "function_call": null,
+              "reasoning": "We have an idempotent operation with success probability 0.5 per attempt, independent. At most 3 attempts, stopping on success.\n\nSuccess probability = 1 - (0.5)^3 = 1 - 0.125 = 0.875.\n\nExpected attempts: E = sum_{k=1}^{3} k * P(kth attempt is the last) = 1*0.5 + 2*0.25 + 3*0.125 = 0.5 + 0.5 + 0.375 = 1.375.\n\nAlternatively E = sum_{k=0}^{2} P(attempt k+1 happens) = 1 + 0.5 + 0.25 = 1.75? Wait, that's the number of attempts made: attempt 1 always happens, attempt 2 happens if first fails (0.5), attempt 3 happens if first two fail (0.25). So E = 1 + 0.5 + 0.25 = 1.75.\n\nHmm, conflict. Let's recompute: P(exactly 1 attempt) = 0.5, P(2) = 0.5*0.5 = 0.25, P(3) = 0.25 (either success on 3rd or fail all three) = 0.25. So E = 1*0.5 + 2*0.25 + 3*0.25 = 0.5 + 0.5 + 0.75 = 1.75. Yes, I made an error above: P(3 attempts) = 0.25, not 0.125. So E = 1.75.\n\nSo answer: success_probability 0.875, expected_attempts 1.75.\n\nJSON only."
+            },
+            "logprobs": null,
+            "finish_reason": "stop",
+            "stop_reason": null,
+            "token_ids": null,
+            "routed_experts": null,
+            "weight_versions": null
+          }
+        ],
+        "service_tier": null,
+        "usage": {
+          "prompt_tokens": 65,
+          "total_tokens": 516,
+          "completion_tokens": 451,
+          "completion_tokens_details": {
+            "reasoning_tokens": 423
+          }
+        },
+        "metrics": null,
+        "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-5dc7e0d4",
+        "prompt_logprobs": null,
+        "prompt_token_ids": null,
+        "prompt_text": null,
+        "kv_transfer_params": null,
+        "ec_transfer_params": null
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
-# Qwen4-35B-A3B (NVFP4, local-inference-lab ModelOpt mixed) on GB10, using the
-# vLLM DGX Spark recipe. See benchmarks/2026-12-04-qwen4/RESULTS.md. Keep the
+# Qwen4-35B-A3B uncensored: local-inference-lab's NVFP4 (ModelOpt mixed) with
+# OpenUncensored's directional-ablation edit re-applied from Qwen's BF16 weights
+# (benchmarks/2026-12-05-uncensored). vLLM DGX Spark recipe. See benchmarks/2026-12-04-qwen4/RESULTS.md. Keep the
 # 2200 MHz host clock cap. The Qwen3.6 image and weights stay on the PVC for
 # rollback. CUDA shares host memory, so retain the host watchdog. The 19 GiB
 # PLE n-gram table is read from the checkpoint files (engram disk_offload) so
@@ -66,13 +67,15 @@ spec:
           # out of band. .complete marks a verified copy so restarts skip the hub.
           args:
             - |
+              # The uncensored checkpoint is built locally (no hub copy); rebuild it
+              # with benchmarks/2026-12-05-uncensored/uncensor_nvfp4.py if missing.
               [ -f "$DIR/.complete" ] && { echo "weights present"; exit 0; }
-              hf download local-inference-lab/Qwen4-35B-A3B-NVFP4 --revision "$REV" --local-dir "$DIR" --max-workers 4 && touch "$DIR/.complete"
+              echo "missing $DIR; see benchmarks/2026-12-05-uncensored/RESULTS.md"; exit 1
           env:
             - name: REV
               value: 2dcbb0bfb2aa3144d979d588ed01c97732aa5bee
             - name: DIR
-              value: /hf/qwen4/Qwen4-35B-A3B-NVFP4-2dcbb0b
+              value: /hf/qwen4/Qwen4-35B-A3B-NVFP4-uncensored-2dcbb0b
             - name: HF_HOME
               value: /hf/qwen4
             - name: HF_HUB_DISABLE_XET
@@ -92,10 +95,11 @@ spec:
         - name: vllm
           image: registry.internal.white.fm/vllm-openai:qwen4-arm64-cu132@sha256:d835af2c76ac370346ada7d8e8e61152fbf0a401b03f7732be3039fb49951d67
           args:
-            - /hf/qwen4/Qwen4-35B-A3B-NVFP4-2dcbb0b
-            # The old name stays as an alias so clients keep working.
+            - /hf/qwen4/Qwen4-35B-A3B-NVFP4-uncensored-2dcbb0b
+            # The old names stay as aliases so clients keep working.
             - --served-model-name
             - qwen4-35b-a3b
+            - qwen4-35b-a3b-uncensored
             - qwen3.6-35b-a3b
             - --host
             - 0.0.0.0
