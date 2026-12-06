@@ -1,0 +1,148 @@
+# Public, read-only Tally demo (TALLY_DEMO=1). Generated data only: the server
+# wipes and re-seeds the database at start-up and every night, and never talks
+# to a bank, a model, a mailbox or a push service. Postgres runs as a native
+# sidecar on localhost with an emptyDir, so a new pod is a fresh demo.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tally-demo
+  namespace: tally-demo
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tally-demo
+  template:
+    metadata:
+      labels:
+        app: tally-demo
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-50]
+      initContainers:
+        - name: postgres
+          image: postgres
+          restartPolicy: Always
+          args: ["-c", "listen_addresses=127.0.0.1", "-c", "shared_buffers=64MB", "-c", "fsync=off", "-c", "full_page_writes=off"]
+          env:
+            - name: POSTGRES_DB
+              value: tally
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: tally-demo-env, key: POSTGRES_PASSWORD}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "tally"]
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "tally"]
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 384Mi}
+          securityContext:
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: pgdata, mountPath: /var/lib/postgresql/data}
+            - {name: pgrun, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: tally
+          image: registry.internal.white.fm/tally
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: TALLY_DEMO
+              value: "1"
+            - name: TALLY_TZ
+              value: America/New_York
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: tally-demo-env, key: POSTGRES_PASSWORD}
+            - name: DATABASE_URL
+              value: postgres://postgres:$(POSTGRES_PASSWORD)@127.0.0.1:5432/tally?sslmode=disable
+            # Required by the binary; in demo mode nothing signs in with them.
+            - name: TALLY_API_TOKEN
+              valueFrom:
+                secretKeyRef: {name: tally-demo-env, key: TALLY_API_TOKEN}
+            - name: TALLY_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: tally-demo-env, key: TALLY_SECRET_KEY}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: pgdata
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: pgrun
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tally-demo
+  namespace: tally-demo
+spec:
+  selector:
+    app: tally-demo
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
