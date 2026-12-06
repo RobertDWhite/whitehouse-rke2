@@ -1,0 +1,19 @@
+# Public. external-dns creates the proxied Cloudflare record; cloudflared's
+# ingress list has the matching entry. Single-label host on purpose: Cloudflare
+# Universal SSL doesn't cover nested names like demo.tally.white.fm.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: tally-demo-public
+  namespace: tally-demo
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-white-fm
+  hostnames:
+    - tally-demo.white.fm
+  rules:
+    - backendRefs:
+        - name: tally-demo
+          port: 8080

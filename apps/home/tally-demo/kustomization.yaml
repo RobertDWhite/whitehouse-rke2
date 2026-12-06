@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 20-deployment.yaml
+  - 50-httproute-public.yaml
+  - 60-networkpolicy.yaml
+
+generators:
+  - ksops.yaml
+
+images:
+  # Same image as apps/home/tally; TALLY_DEMO=1 switches on demo mode.
+  - name: registry.internal.white.fm/tally
+    newTag: "0.19.3"
+    digest: sha256:b987126614b712c66460d8655ef638be8510e941c65f1324cd9414ff0ef8b005
+  - name: postgres
+    newTag: "17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
