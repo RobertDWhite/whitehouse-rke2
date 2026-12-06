@@ -14,7 +14,8 @@ spec:
   hostnames:
     - tally.internal.white.fm
   rules:
-    # Assistant chats, recap summaries and mailbox syncs call the local model; Envoy's 15s default cuts them off.
+    # Assistant chats, recap summaries, mailbox syncs and bank refreshes (every Plaid item plus
+    # SimpleFIN, ~35s) run longer than Envoy's 15s default.
     - matches:
         - path:
             type: PathPrefix
@@ -25,6 +26,15 @@ spec:
         - path:
             type: PathPrefix
             value: /api/v1/email
+        - path:
+            type: PathPrefix
+            value: /api/v1/sync
+        - path:
+            type: PathPrefix
+            value: /api/v1/plaid
+        - path:
+            type: PathPrefix
+            value: /api/v1/amazon
       timeouts:
         request: "300s"
         backendRequest: "300s"
