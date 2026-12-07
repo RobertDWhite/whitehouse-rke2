@@ -34,16 +34,17 @@ spec:
         # requests egress through the same VPN exit IP that :8888 clients get —
         # required so any per-IP session token stays valid across both paths.
         - name: gluetun
-          image: ghcr.io/qdm12/gluetun
+          image: ghcr.io/qdm12/gluetun:v3.41.3
           env:
+            # gluetun's built-in PIA server list (UDP 8080) fails the TLS handshake on
+            # every server, so use the pinned PIA .ovpn (UDP 1197) that the
+            # vpn-proxy-pia-* backends already use.
             - name: VPN_SERVICE_PROVIDER
-              value: private internet access
+              value: custom
             - name: VPN_TYPE
               value: openvpn
-            - name: SERVER_REGIONS
-              value: US East,US Atlanta,US Chicago,US Denver,US East Streaming Optimized,US California,US Washington DC,US New York,US Las Vegas
-            - name: UPDATER_PERIOD
-              value: 24h
+            - name: OPENVPN_CUSTOM_CONFIG
+              value: /gluetun/custom/pia-chicago.ovpn
             - name: HTTPPROXY
               value: "on"
             - name: HTTPPROXY_LOG
@@ -67,12 +68,17 @@ spec:
           ports:
             - containerPort: 8888
               name: http-proxy
+          # The control server (:8000) now answers 401 without auth, so probe the
+          # tunnel through the HTTP proxy instead, like the vpn-proxy backends.
           startupProbe:
             failureThreshold: 30
-            httpGet:
-              path: /v1/openvpn/status
-              port: 8000
             periodSeconds: 10
+            timeoutSeconds: 10
+            exec:
+              command:
+                - sh
+                - -c
+                - wget -q -O /dev/null --tries=1 --timeout=8 -e use_proxy=yes -e https_proxy=http://127.0.0.1:8888 https://www.google.com/generate_204
           livenessProbe:
             failureThreshold: 3
             periodSeconds: 60
@@ -105,6 +111,9 @@ spec:
           volumeMounts:
             - mountPath: /dev/net/tun
               name: tun
+            - mountPath: /gluetun/custom
+              name: configs
+              readOnly: true
         - name: flaresolverr
           image: ghcr.io/flaresolverr/flaresolverr
           env:
@@ -154,6 +163,12 @@ spec:
             path: /dev/net/tun
             type: CharDevice
           name: tun
+        - name: configs
+          secret:
+            secretName: vpn-proxy-backends
+            items:
+              - key: pia-chicago.ovpn
+                path: pia-chicago.ovpn
         - emptyDir:
             medium: Memory
             sizeLimit: 256Mi
