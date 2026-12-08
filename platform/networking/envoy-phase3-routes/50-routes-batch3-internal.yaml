@@ -476,6 +476,15 @@ spec:
   hostnames:
     - mastodon.internal.whitematter.tech
   rules:
+    # Mastodon advertises streaming on the web host (wss://mastodon.whitematter.tech);
+    # Rails only redirects this path back to itself.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1/streaming
+      backendRefs:
+        - name: mastodon-streaming
+          port: 80
     - backendRefs:
         - name: mastodon-web
           port: 80

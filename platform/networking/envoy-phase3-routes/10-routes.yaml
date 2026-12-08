@@ -157,23 +157,6 @@ spec:
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: streaming-mastodon-public
-  namespace: mastodon
-spec:
-  parentRefs:
-    - name: main
-      namespace: envoy-gateway-system
-      sectionName: https-mastodon-streaming
-  hostnames:
-    - streaming.mastodon.whitematter.tech
-  rules:
-    - backendRefs:
-        - name: mastodon-streaming
-          port: 80
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
   name: mastodon-public
   namespace: mastodon
 spec:
@@ -184,6 +167,15 @@ spec:
   hostnames:
     - mastodon.whitematter.tech
   rules:
+    # Mastodon advertises streaming on the web host (wss://mastodon.whitematter.tech);
+    # Rails only redirects this path back to itself.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1/streaming
+      backendRefs:
+        - name: mastodon-streaming
+          port: 80
     - backendRefs:
         - name: mastodon-web
           port: 80
