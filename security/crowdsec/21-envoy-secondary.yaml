@@ -6,7 +6,7 @@ metadata:
   namespace: crowdsec
 data:
   config.yaml: "server:\n  grpcPort: 8080\n  httpPort: 8081\n  logLevel: info\ntrustedProxies:\
-    \ []\ntrustedIPHeader: \"\"\nexemptIPs: []\nbouncer:\n  enabled: true\n  name:\
+    \ [\"10.42.0.0/16\"]\ntrustedIPHeader: \"\"\nexemptIPs: []\nbouncer:\n  enabled: true\n  name:\
     \ envoy-secondary\n  lapiURL: http://crowdsec-service.crowdsec.svc.cluster.local:8080\n\
     \  tickerInterval: 10s\n  metrics: true\nwaf:\n  enabled: false\ncaptcha:\n  enabled:\
     \ false\nprometheus:\n  enabled: true\n  port: 9090\n"
@@ -28,6 +28,9 @@ spec:
       app: crowdsec-envoy-bouncer-secondary
   template:
     metadata:
+      annotations:
+        # Bump when config.yaml changes: the bouncer reads it only at start.
+        security.white.fm/config-rev: "2026-12-08-trusted-proxies"
       labels:
         app: crowdsec-envoy-bouncer-secondary
         security.white.fm/role: envoy-bouncer

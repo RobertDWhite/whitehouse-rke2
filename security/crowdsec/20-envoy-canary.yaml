@@ -10,7 +10,10 @@ data:
       grpcPort: 8080
       httpPort: 8081
       logLevel: info
-    trustedProxies: []
+    # Pod network: cloudflared (and other in-cluster hops) are skipped when
+    # walking X-Forwarded-For, so tunnel clients resolve to their real IP.
+    # No trustedIPHeader: this bouncer trusts that header unconditionally.
+    trustedProxies: ["10.42.0.0/16"]
     trustedIPHeader: ""
     exemptIPs: []
     bouncer:
@@ -41,6 +44,8 @@ spec:
     matchLabels: {app: crowdsec-envoy-bouncer}
   template:
     metadata:
+      # Bump when config.yaml changes: the bouncer reads it only at start.
+      annotations: {security.white.fm/config-rev: "2026-12-08-trusted-proxies"}
       labels: {app: crowdsec-envoy-bouncer, security.white.fm/role: envoy-bouncer}
     spec:
       automountServiceAccountToken: false

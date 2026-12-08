@@ -1,7 +1,8 @@
 //@include lib_common
 //@include lib_unifi
 //@include lib_cf
-// Daily: remove expired blocks from the UniFi group. Members added by hand
+// Daily: remove expired blocks from the UniFi group (CrowdSec bans carry the
+// same duration and expire by themselves). Members added by hand
 // (no ledger entry) get a fresh expiry so the group cannot grow forever.
 const state = $getWorkflowStaticData('global');
 state.blocks = state.blocks || {};

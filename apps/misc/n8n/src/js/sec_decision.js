@@ -2,6 +2,7 @@
 //@include lib_ip
 //@include lib_unifi
 //@include lib_cf
+//@include lib_cs
 // Phone button -> verify the signed link, then block / unblock / ignore.
 const state = $getWorkflowStaticData('global');
 for (const key of ['ignored', 'blocks', 'notified']) state[key] = state[key] || {};
@@ -21,31 +22,36 @@ if (action === 'ignore') {
   return reply(200, `Ignoring ${ip} for ${days} days`);
 }
 if (action !== 'block' && action !== 'unblock') return reply(400, 'Rejected: unknown action');
-if (!unifiConfigured()) {
+// IPv4 goes into the UniFi block group; IPv6 (common for tunnel clients) has
+// no UniFi address group here, so it is blocked by CrowdSec only.
+const v6 = ip.includes(':');
+if (!v6 && !unifiConfigured() && !csConfigured()) {
   await notify('SECURITY', {
     outcome: true,
     title: `Block not applied: ${ip}`, priority: 3, tags: ['warning'],
-    message: 'Blocking is not configured yet: set UNIFI_USERNAME, UNIFI_PASSWORD and UNIFI_BLOCK_GROUP_ID for n8n.',
+    message: 'Blocking is not configured: set the UniFi or CrowdSec machine credentials for n8n.',
   });
   return reply(503, 'Blocking is not configured');
 }
-if (ip.includes(':')) return reply(400, 'IPv6 blocking needs an ipv6-address-group; not configured');
+if (v6 && !csConfigured()) return reply(400, 'IPv6 needs the CrowdSec machine credentials (no UniFi ipv6 group)');
 
-const unifi = unifiClient();
 let changed = false;
-try {
-  await unifi.login();
-  const group = await unifi.getGroup();
-  const members = new Set(group.group_members);
-  if (action === 'block' && !members.has(ip)) { members.add(ip); changed = true; }
-  if (action === 'unblock' && members.has(ip)) { members.delete(ip); changed = true; }
-  if (changed) await unifi.putGroup({ ...group, group_members: [...members] });
-} catch (error) {
-  await lokiLog('n8n_security_actions', `action=${action} ip=${ip} result=error error="${errText(error)}"`);
-  await notify('SECURITY', { outcome: true, title: `${action} failed: ${ip}`, priority: 4, tags: ['warning'], message: errText(error) });
-  return reply(502, `UniFi update failed: ${errText(error)}`);
-} finally {
-  await unifi.logout();
+if (!v6 && unifiConfigured()) {
+  const unifi = unifiClient();
+  try {
+    await unifi.login();
+    const group = await unifi.getGroup();
+    const members = new Set(group.group_members);
+    if (action === 'block' && !members.has(ip)) { members.add(ip); changed = true; }
+    if (action === 'unblock' && members.has(ip)) { members.delete(ip); changed = true; }
+    if (changed) await unifi.putGroup({ ...group, group_members: [...members] });
+  } catch (error) {
+    await lokiLog('n8n_security_actions', `action=${action} ip=${ip} result=error error="${errText(error)}"`);
+    await notify('SECURITY', { outcome: true, title: `${action} failed: ${ip}`, priority: 4, tags: ['warning'], message: errText(error) });
+    return reply(502, `UniFi update failed: ${errText(error)}`);
+  } finally {
+    await unifi.logout();
+  }
 }
 
 if (action === 'block') {
@@ -53,7 +59,16 @@ if (action === 'block') {
   const expires = new Date(Date.now() + days * day).toISOString();
   const previous = state.blocks[ip] || {};
   let cf = previous.cf || null;
-  let edge = 'Cloudflare edge block not configured: traffic through the tunnel is not blocked.';
+  let edge = 'Cloudflare edge block not configured.';
+  let bouncer = 'CrowdSec ban not configured.';
+  if (csConfigured()) {
+    try {
+      await csBan(ip, days * 24, `n8n block via Matrix until ${expires.slice(0, 10)}`);
+      bouncer = 'Also banned in CrowdSec: the Envoy bouncer rejects it on every site, including through the Cloudflare tunnel.';
+    } catch (error) {
+      bouncer = `CrowdSec ban failed: ${errText(error)}`;
+    }
+  }
   if (cfConfigured()) {
     try {
       if (!cf) cf = await cfBlock(ip, `n8n security block until ${expires.slice(0, 10)}`);
@@ -63,10 +78,10 @@ if (action === 'block') {
     }
   }
   state.blocks[ip] = { at: new Date().toISOString(), expires, ...(cf ? { cf } : {}) };
-  await lokiLog('n8n_security_actions', `action=block ip=${ip} result=${changed ? 'added' : 'already_present'} cloudflare=${cf ? 'yes' : 'no'} expires=${expires} via=link`);
+  await lokiLog('n8n_security_actions', `action=block ip=${ip} result=${changed ? 'added' : 'already_present'} cloudflare=${cf ? 'yes' : 'no'} crowdsec=${csConfigured() ? 'yes' : 'no'} expires=${expires} via=link`);
   await notify('SECURITY', {
     title: `Blocked ${ip}`, priority: 2, tags: ['no_entry'],
-    message: `${changed ? 'Added to' : 'Already in'} the UniFi block group; expires ${expires.slice(0, 10)}. ${edge}`,
+    message: `${v6 ? 'IPv6: no UniFi group' : `${changed ? 'Added to' : 'Already in'} the UniFi block group`}; expires ${expires.slice(0, 10)}. ${bouncer}${cfConfigured() ? ` ${edge}` : ''}`,
     actions: [{ action: 'http', label: 'Undo',
       url: actionUrl('security/decision', { a: 'unblock', ip }) }],
   });
@@ -76,6 +91,13 @@ try {
   await cfUnblock((state.blocks[ip] || {}).cf);
 } catch (error) {
   console.log(`Cloudflare unblock failed: ${errText(error)}`);
+}
+if (csConfigured()) {
+  try {
+    await csUnban(ip);
+  } catch (error) {
+    console.log(`CrowdSec unban failed: ${errText(error)}`);
+  }
 }
 delete state.blocks[ip];
 await lokiLog('n8n_security_actions', `action=unblock ip=${ip} result=${changed ? 'removed' : 'not_present'} via=link`);
