@@ -15,3 +15,12 @@ frr-k8s:
       - key: dedicated
         operator: Exists
         effect: NoSchedule
+    # The chart's 1 s probe timeout killed FRR whenever a node was I/O-bound
+    # (Longhorn rebuilds): 1,577 restarts on node-13 in 33 days, each one
+    # briefly dropping the routes it announces. 5 s x 6 = a minute of real
+    # unresponsiveness before a restart.
+    livenessProbe:
+      timeoutSeconds: 5
+      failureThreshold: 6
+    readinessProbe:
+      timeoutSeconds: 5
