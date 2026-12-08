@@ -24,7 +24,10 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 180
+      # Each run attaches the unifi-ips-state RWO volume; while Longhorn is
+      # busy (2026-12-08 rebuilds) that alone took minutes and 180 s runs
+      # failed. 270 s still finishes before the next 5-minute run.
+      activeDeadlineSeconds: 270
       template:
         spec:
           restartPolicy: Never
