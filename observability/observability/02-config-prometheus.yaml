@@ -627,27 +627,9 @@ data:
       # =========================
       # Fleet MDM — server + MySQL exporter
       # =========================
-      - job_name: fleet
-        kubernetes_sd_configs:
-          - role: pod
-            namespaces:
-              names: [fleet]
-        # The Fleet pods are labelled app=fleet and serve /metrics on the API
-        # port 8080; the old app.kubernetes.io/name + 9100 match found no
-        # target, so FleetAllReplicasDown fired permanently.
-        relabel_configs:
-          - source_labels: [__meta_kubernetes_pod_label_app]
-            action: keep
-            regex: fleet
-          - source_labels: [__meta_kubernetes_pod_container_port_number]
-            action: keep
-            regex: "8080"
-          - source_labels: [__meta_kubernetes_pod_name]
-            target_label: pod
-          - source_labels: [__meta_kubernetes_namespace]
-            target_label: namespace
-        scrape_interval: 30s
-
+      # No pod scrape for the Fleet server: /metrics only exists when Fleet's
+      # Prometheus basic auth is configured, otherwise it returns the web UI.
+      # Availability alerts use kube-state-metrics instead (FleetDown below).
       - job_name: fleet-mysqld
         static_configs:
           - targets:
@@ -1394,15 +1376,19 @@ data:
       - name: fleet.availability
         rules:
           - alert: FleetDown
-            expr: up{job="fleet"} == 0
-            for: 5m
+            expr: |
+              kube_deployment_status_replicas_available{namespace="fleet",deployment="fleet"}
+                < kube_deployment_spec_replicas{namespace="fleet",deployment="fleet"}
+            for: 10m
             labels:
-              severity: critical
+              severity: warning
             annotations:
-              summary: "Fleet server pod {{ $labels.pod }} is down — devices cannot enroll or check in"
+              summary: "Fleet server is running with fewer replicas than desired"
 
           - alert: FleetAllReplicasDown
-            expr: absent(up{job="fleet"} == 1)
+            expr: |
+              (kube_deployment_status_replicas_available{namespace="fleet",deployment="fleet"} == 0)
+              or absent(kube_deployment_status_replicas_available{namespace="fleet",deployment="fleet"})
             for: 2m
             labels:
               severity: critical
