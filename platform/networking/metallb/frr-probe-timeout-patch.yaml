@@ -1,0 +1,16 @@
+# The frr-k8s chart does not template timeoutSeconds for the frr container's
+# probes (Kubernetes default: 1 s), so it cannot be set in values.yaml.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: metallb-frr-k8s
+  namespace: metallb-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: frr
+          livenessProbe:
+            timeoutSeconds: 5
+          startupProbe:
+            timeoutSeconds: 5
