@@ -29,15 +29,19 @@ spec:
     grpc:
       backendRefs: [{name: crowdsec-envoy-bouncer, namespace: crowdsec, port: 8080}]
       backendSettings:
+        # Passive only. Envoy's active gRPC health check sends the cluster name
+        # ("securitypolicy/...", with slashes) as :authority; the Linkerd proxy
+        # on the Envoy pods rejects it, every check fails, both bouncers are
+        # marked unhealthy and fail-open lets every request through (seen
+        # 2026-12-08: 0 successful checks, 100% failure_mode_allowed). Outlier
+        # detection ejects a bouncer after consecutive errors instead.
         healthCheck:
-          panicThreshold: 0
-          active:
-            type: GRPC
-            grpc: {service: readiness}
-            interval: 1s
-            timeout: 1s
-            healthyThreshold: 1
-            unhealthyThreshold: 1
+          passive:
+            consecutiveGatewayErrors: 3
+            consecutive5XxErrors: 5
+            interval: 5s
+            baseEjectionTime: 15s
+            maxEjectionPercent: 50
         retry:
           numRetries: 2
           retryOn:
