@@ -75,6 +75,12 @@ kind: HTTPRoute
 metadata:
   name: federation-public
   namespace: matrix
+  annotations:
+    # federation.white.fm is a Cloudflare Worker custom domain; Cloudflare
+    # refuses the tunnel CNAME (81062 "record managed by Workers"), which left
+    # external-dns failing every sync (6,600+ consecutive errors by
+    # 2026-12-08). Not managed by external-dns.
+    external-dns.kubernetes.io/controller: skip
 spec:
   parentRefs:
     - name: main

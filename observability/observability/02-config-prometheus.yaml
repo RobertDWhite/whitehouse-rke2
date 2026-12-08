@@ -1265,23 +1265,33 @@ data:
       - name: cluster.certificates
         interval: 15m
         rules:
+          # Short-lived certificates (linkerd-identity-issuer: 48h, renewed
+          # daily) are always "< 3 days"; alert only when cert-manager has
+          # missed a renewal, plus a hard 6h backstop for any certificate.
           - alert: CertificateExpiringSoon
             expr: |
-              certmanager_certificate_expiration_timestamp_seconds - time() < 1209600
+              (certmanager_certificate_expiration_timestamp_seconds - time() < 1209600)
+              and on(namespace, name)
+              (certmanager_certificate_renewal_timestamp_seconds < time() - 3600)
             for: 0m
             labels:
               severity: warning
             annotations:
-              summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in < 14 days"
+              summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in < 14 days and its renewal is overdue"
 
           - alert: CertificateExpiryCritical
             expr: |
-              certmanager_certificate_expiration_timestamp_seconds - time() < 259200
+              (
+                (certmanager_certificate_expiration_timestamp_seconds - time() < 259200)
+                and on(namespace, name)
+                (certmanager_certificate_renewal_timestamp_seconds < time() - 3600)
+              )
+              or (certmanager_certificate_expiration_timestamp_seconds - time() < 21600)
             for: 0m
             labels:
               severity: critical
             annotations:
-              summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in < 3 days"
+              summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in < 3 days with renewal overdue (or < 6 h)"
 
       # =================================================================
       # Workload health — catches the failure modes we used to discover
