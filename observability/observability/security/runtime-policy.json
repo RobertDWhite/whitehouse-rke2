@@ -249,5 +249,48 @@
     "owner": "Robert",
     "expires": "2026-12-11T00:00:00Z",
     "evidence": "Postgres readiness/liveness probe. Exact image/container must match; unknown probes remain unreviewed."
+  },
+  {
+    "id": "buildkit-image-builds",
+    "rule": "Drop and execute new binary in container",
+    "fields": {
+      "k8s_ns_name": "image-build|humanizer-build|tally-build",
+      "k8s_pod_name": "(amd|arm|tally-k8s0|tally-builder0)-[a-z0-9]+-[a-z0-9]+",
+      "container": "buildkitd",
+      "image": "docker.io/moby/buildkit"
+    },
+    "owner": "Robert",
+    "expires": "2027-01-08T00:00:00Z",
+    "evidence": "BuildKit daemons in the dedicated build namespaces execute Dockerfile RUN steps (apt/dpkg postinst, useradd, qemu binfmt emulator) in freshly built layers. 2,661 of 2,750 Critical events 2026-12-01..08; all were buildkitd in docker.io/moby/buildkit. Scoped to the builder pods and image only; any other container in these namespaces stays actionable."
+  },
+  {
+    "id": "nvidia-qwen-flash",
+    "rule": "Fileless execution via memfd_create",
+    "fields": {
+      "k8s_ns_name": "qwen-flash",
+      "k8s_pod_name": "qwen-flash-[a-z0-9]+-[a-z0-9]+",
+      "container": "vllm|fetch-weights",
+      "image": "registry.internal.white.fm/(vllm-openai|qwen38-flash-dgx)",
+      "exe": "memfd:runc_cloned:/run/nvidia-ctk-hook/[0-9a-f-]+/ldconfig",
+      "parent": "nvidia-ctk"
+    },
+    "owner": "Robert",
+    "expires": "2027-01-08T00:00:00Z",
+    "evidence": "NVIDIA container toolkit ldconfig hook at GPU container start on the GB10 (per-start hook directory UUID). Requires nvidia-ctk parent."
+  },
+  {
+    "id": "nvidia-humanizer-detector",
+    "rule": "Fileless execution via memfd_create",
+    "fields": {
+      "k8s_ns_name": "humanizer",
+      "k8s_pod_name": "humanizer-detector-[a-z0-9]+-[a-z0-9]+",
+      "container": "detector",
+      "image": "registry.internal.white.fm/humanizer-detector",
+      "exe": "memfd:runc_cloned:ldconfig",
+      "parent": "nvidia-ctk"
+    },
+    "owner": "Robert",
+    "expires": "2027-01-08T00:00:00Z",
+    "evidence": "NVIDIA toolkit ldconfig hook in GPU workload; requires nvidia-ctk parent."
   }
 ]
