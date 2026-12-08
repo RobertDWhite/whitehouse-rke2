@@ -284,7 +284,7 @@ Apps are grouped under `apps/` by domain. A non-exhaustive map:
 - **ai/** — ai-stack (Ollama/OpenWebUI), ComfyUI, InvokeAI, Riffado, opencode, the MCP servers, odysseus, codex-refresh, pages
 - **data/** — congress-trades, politics, appstore-reviews, jetlog, weather, worldmonitor
 - **media/** — Immich, Audiobookshelf, Kavita, Calibre-Web-Automated (+ LazyLibrarian, Shelfmark), Dispatcharr, Tautulli, the *arr stack / FlexGet / VPN egress (`media`); Ombi and Portainer are chart-only Applications
-- **social/** — Matrix stack, Mastodon stack, Nitter, Convos
+- **social/** — Matrix stack, Mastodon stack, Nitter
 - **radio/** — sdr-research, adsb-stack, astronomy, ground-station, keeptrack, openhamclock
 - **home/** — Homepage, Homarr, Glance, Homebridge, Scrypted, face-recognition, condo, homeschool, backoffice, hub, nodebyte
 - **misc/** — Fleet (device management, incl. VPP app version refresh), FreshRSS, SearXNG, Wallabag, Listmonk, Postfix (SMTP relay), ntfy, Meerkat, MISP, IntelOwl, Yeti, CyberChef, Gramps, gibt-es-gott, hermes, raven, watch-badges
