@@ -23,6 +23,14 @@ spec:
       labels:
         app: cloudflared-ww
     spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [rke2-node-10, rke2-node-11, rke2-node-13, rke2-node-14, rke2-node-15]
       containers:
         - name: cloudflared
           image: cloudflare/cloudflared:2026.12.0
@@ -31,7 +39,9 @@ spec:
             - cloudflared
             - tunnel
             - --protocol
-            - http2
+            - quic
+            - --edge-ip-version
+            - "4"
             - --metrics
             - 0.0.0.0:2000
             - --no-autoupdate
