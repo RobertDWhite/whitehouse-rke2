@@ -1,0 +1,57 @@
+# CrowdSec enforcement for every route on the main Gateway (2026-12-08).
+# Before this the Envoy bouncer only guarded its canary routes, so CrowdSec
+# (and the community blocklist) blocked nothing, and public sites reached
+# through the Cloudflare tunnel were not covered by any IP block at all.
+#
+# Client IP: the bouncer walks X-Forwarded-For right to left and skips its
+# trustedProxies (the pod network, where cloudflared runs). Envoy always
+# appends the real socket peer last, so:
+#   tunnel:  "<client>, 10.42.x.x"        -> client (set by Cloudflare's edge)
+#   direct:  "<anything>, <socket peer>"  -> socket peer (spoofing has no effect)
+#   LAN:     "..., 10.100.x.x"            -> the LAN client (never banned)
+#
+# Fail-open: a bouncer outage must not take every site down; both bouncer
+# Deployments sit behind the Service, and CrowdSecEnvoyBouncerUnavailable /
+# CrowdSecEnvoyDecisionsStale alert on it. Routes with their own
+# SecurityPolicy (internal source-CIDR policies) keep theirs instead.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: crowdsec-bouncer
+  namespace: envoy-gateway-system
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: main}
+  extAuth:
+    failOpen: true
+    timeout: 2s
+    headersToExtAuth: [user-agent, x-forwarded-for]
+    grpc:
+      backendRefs: [{name: crowdsec-envoy-bouncer, namespace: crowdsec, port: 8080}]
+      backendSettings:
+        healthCheck:
+          panicThreshold: 0
+          active:
+            type: GRPC
+            grpc: {service: readiness}
+            interval: 1s
+            timeout: 1s
+            healthyThreshold: 1
+            unhealthyThreshold: 1
+        retry:
+          numRetries: 2
+          retryOn:
+            triggers: [connect-failure, refused-stream, unavailable, cancelled]
+          perRetry:
+            timeout: 500ms
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-gateway-extauth-to-bouncer
+  namespace: crowdsec
+spec:
+  from:
+    - {group: gateway.envoyproxy.io, kind: SecurityPolicy, namespace: envoy-gateway-system}
+  to:
+    - {group: "", kind: Service, name: crowdsec-envoy-bouncer}

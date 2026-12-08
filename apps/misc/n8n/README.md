@@ -101,7 +101,13 @@ and HomeKit allows. n8n signs in with the Home Assistant UniFi account
   retro-hunt ledger.
 
 A UniFi block does not stop traffic that comes through the Cloudflare tunnel.
-Set `CLOUDFLARE_FIREWALL_TOKEN` (Account > Account Firewall Access Rules: Edit)
+Block therefore also adds a CrowdSec ban (LAPI machine `n8n-security`,
+`CROWDSEC_MACHINE_PASSWORD` in the Secret; the LAPI only accepts a
+`crowdsec/*` User-Agent at login). The Envoy bouncer enforces it on every route
+of the main Gateway (`platform/networking/envoy-gateway/30-crowdsec-extauth.yaml`),
+tunnel traffic included; it expires with the block, and Undo removes it. IPv6
+addresses (no UniFi ipv6 group) are blocked by CrowdSec only.
+Optionally set `CLOUDFLARE_FIREWALL_TOKEN` (Account > Account Firewall Access Rules: Edit)
 and `CLOUDFLARE_ACCOUNT_ID` in the Secret to also add an account-wide
 Cloudflare IP access rule on Block; Undo and the daily expiry remove it. The
 external-dns token is DNS-only and cannot do this.
