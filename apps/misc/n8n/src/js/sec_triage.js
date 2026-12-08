@@ -1,4 +1,5 @@
 //@include lib_common
+//@include lib_loki
 // Group candidates by IP, keep a local sighting history, and drop IPs that are
 // blocked, ignored, or were notified within SEC_RENOTIFY_HOURS.
 const state = $getWorkflowStaticData('global');
@@ -32,4 +33,5 @@ for (const g of Object.values(groups).sort((a, b) => b.hits - a.hits)) {
   if (out.length >= cap) continue;
   out.push({ json: { ...g, history: { first_seen: new Date(seen.first).toISOString(), events_30d: seen.count } } });
 }
+await ledger('ip', 'alerts', Object.keys(groups));
 return out;

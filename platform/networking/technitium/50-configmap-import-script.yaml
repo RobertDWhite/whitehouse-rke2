@@ -67,8 +67,11 @@ data:
     QUERY_LOGS_APP = "Query Logs (Sqlite)"
     QUERY_LOGS_MAX_DAYS = int(os.environ.get("QUERY_LOGS_MAX_DAYS", "7"))
     # Hard cap on rows so a burst (e.g. an upstream outage retry storm) cannot
-    # fill the 2Gi PVC before the day-based pruning catches up.
-    QUERY_LOGS_MAX_RECORDS = int(os.environ.get("QUERY_LOGS_MAX_RECORDS", "2000000"))
+    # fill the 2Gi PVC before the day-based pruning catches up. 2,000,000 rows
+    # reached 1.35 GB on technitium-0 (the busiest pod); VACUUM needs about the
+    # database size again in free space, and the full volume corrupted the
+    # database on 2026-12-07. 800,000 rows keeps it near 550 MB.
+    QUERY_LOGS_MAX_RECORDS = int(os.environ.get("QUERY_LOGS_MAX_RECORDS", "800000"))
     MAX_LOG_FILE_DAYS = os.environ.get("MAX_LOG_FILE_DAYS", "3")
     MAX_STAT_FILE_DAYS = os.environ.get("MAX_STAT_FILE_DAYS", "30")
 

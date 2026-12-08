@@ -62,6 +62,12 @@ const unifiClient = () => {
       return group;
     },
     putGroup: (group) => request('PUT', groupPath, group),
+    get: async (path) => {
+      const res = await request('GET', `/proxy/network/api/s/${site}${path}`);
+      return (res && res.data) || [];
+    },
+    // Wi-Fi and wired client block (UniFi "Block" in the client list).
+    stamgr: (cmd, mac) => request('POST', `/proxy/network/api/s/${site}/cmd/stamgr`, { cmd, mac }),
   };
 };
 // ---- end UniFi client ----

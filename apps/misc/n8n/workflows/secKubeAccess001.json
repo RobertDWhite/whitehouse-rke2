@@ -1,0 +1,181 @@
+{
+  "id": "secKubeAccess001",
+  "name": "Security: Kubernetes access check",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "id": "f25ee42a-3f3d-5693-87b0-8a267b1a8aec",
+      "name": "Every 5 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/5 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9f4c352c-88b3-5b3d-9d9c-7a454225e7d6",
+      "name": "Kubernetes access check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  // Decisions go to the Actions room: anything with a signed action link\n  // (action 'http'; plain 'view' links don't count) and the result of acting\n  // on one (outcome: true). The title says which topic room it belongs to.\n  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.\n  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {\n    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };\n    room = 'ACTIONS';\n  }\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// ---- Loki queries and batched pushes ----\n// Form-encoded POST: the generated Falco classifier is too long for a URL.\nconst lokiPost = async (path, params) => {\n  const body = Object.entries(params).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  const raw = await helpers.httpRequest({\n    method: 'POST', url: `${env('LOKI_URL')}${path}`, timeout: 90000, body,\n    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },\n  });\n  const res = typeof raw === 'string' ? JSON.parse(raw) : raw;\n  return (res && res.data && res.data.result) || [];\n};\nconst lokiRange = (query, startMs, endMs, limit = 5000) => lokiPost('/loki/api/v1/query_range',\n  { query, start: `${Math.floor(startMs)}000000`, end: `${Math.floor(endMs)}000000`, limit, direction: 'backward' });\n// Instant metric query -> [{ metric, value }]\nconst lokiInstant = async (query) => (await lokiPost('/loki/api/v1/query', { query }))\n  .map((r) => ({ metric: r.metric, value: Number(r.value[1]) }));\n// One push with many lines (labels stay low-cardinality).\nconst lokiPush = async (job, lines, labels = {}) => {\n  if (!lines.length) return;\n  const now = Date.now();\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 20000,\n      body: { streams: [{ stream: { job, source: 'n8n', ...labels },\n        values: lines.map((line, i) => [`${now}${String(i).padStart(6, '0')}`, line]) }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\n// Observation ledger for the MISP retro-hunt: values seen at the edge, by the\n// IPS and in DNS, 150 per line so a 30-day regex search stays cheap.\nconst ledger = async (kind, source, values) => {\n  const uniq = [...new Set(values.filter(Boolean))];\n  const lines = [];\n  for (let i = 0; i < uniq.length; i += 150) lines.push(`kind=${kind} source=${source} values= ${uniq.slice(i, i + 150).join(' ')} `);\n  await lokiPush('n8n_observed', lines, { kind });\n};\n// Values not yet recorded today (per-workflow static data), so the ledger\n// holds each value at most once per day.\nconst ledgerNew = (state, kind, values) => {\n  const day = new Date().toISOString().slice(0, 10);\n  if (!state.ledgerSeen || state.ledgerSeen.day !== day) state.ledgerSeen = { day };\n  const seenToday = state.ledgerSeen[kind] = state.ledgerSeen[kind] || {};\n  const fresh = [];\n  for (const v of values) if (v && !seenToday[v]) { seenToday[v] = 1; fresh.push(v); }\n  return fresh;\n};\n// ---- end Loki ----\n// ---- local LLM (qwen-flash on the GB10): structured JSON output ----\n// Returns the parsed object, or throws so the caller can fall back to a rule.\nconst llmJson = async (system, facts, schema, maxTokens = 500) => {\n  const res = await helpers.httpRequest({\n    method: 'POST', url: env('LLM_URL'), json: true, timeout: 90000,\n    body: {\n      model: env('LLM_MODEL'),\n      temperature: 0.2,\n      max_tokens: maxTokens,\n      chat_template_kwargs: { enable_thinking: false },\n      response_format: { type: 'json_schema', json_schema: { name: 'assessment', schema } },\n      messages: [\n        { role: 'system', content: system },\n        { role: 'user', content: JSON.stringify(facts) },\n      ],\n    },\n  });\n  return JSON.parse(res.choices[0].message.content);\n};\n// ---- end local LLM ----\n// Every 5 minutes: interactive access (exec/attach), secret reads by\n// non-system users and RBAC changes outside Argo CD / the control plane, from\n// the Kubernetes audit log. Grouped per identity + source IP; \"It was me\"\n// silences that pair for KUBE_ACK_HOURS, \"Not me\" escalates.\nconst state = $getWorkflowStaticData('global');\nfor (const key of ['acks', 'notified']) state[key] = state[key] || {};\nconst now = Date.now();\nfor (const [k, t] of Object.entries(state.acks)) if (t < now) delete state.acks[k];\nfor (const [k, t] of Object.entries(state.notified)) if (now - t > 86400000) delete state.notified[k];\nconst ignoreUsers = env('KUBE_ACCESS_IGNORE_USERS', 'system:serviceaccount:velero:velero-server').split(',').map((s) => s.trim()).filter(Boolean);\nconst RBAC = ['roles', 'rolebindings', 'clusterroles', 'clusterrolebindings'];\nconst systemRbac = /^system:(serviceaccount:(argocd|kube-system|kyverno|cert-manager|trivy-system|linkerd|longhorn-system):|kube-|apiserver|node:)/;\nconst streams = await lokiRange('{job=\"kube-audit\"} |~ \"\\\\\"(exec|attach|secrets|roles|rolebindings|clusterroles|clusterrolebindings)\\\\\"\"', now - 6 * 60 * 1000, now, 3000);\nconst groups = {};\nfor (const s of streams) {\n  for (const [, line] of s.values || []) {\n    let e;\n    try { e = JSON.parse(line); } catch (err) { continue; }\n    if (e.stage && e.stage !== 'ResponseComplete') continue;\n    const user = (e.user && e.user.username) || '';\n    const ref = e.objectRef || {};\n    const code = (e.responseStatus && e.responseStatus.code) || 0;\n    if (!user || ignoreUsers.includes(user) || !(code === 101 || (code >= 200 && code < 300))) continue;\n    let kind = null;\n    if (['exec', 'attach'].includes(ref.subresource)) kind = 'exec';\n    else if (ref.resource === 'secrets' && ['get', 'list', 'watch'].includes(e.verb) && !user.startsWith('system:')) kind = 'secret-read';\n    else if (RBAC.includes(ref.resource) && ['create', 'update', 'patch', 'delete'].includes(e.verb) && !systemRbac.test(user)) kind = 'rbac-change';\n    if (!kind) continue;\n    const ip = (e.sourceIPs || [])[0] || '?';\n    const key = `${user}|${ip}`;\n    if (state.acks[key]) continue;\n    const g = groups[key] || (groups[key] = { key, user, ip, kinds: new Set(), items: {}, agents: new Set() });\n    g.kinds.add(kind);\n    if (e.userAgent) g.agents.add(String(e.userAgent).split(' ')[0]);\n    const cmd = [...String(e.requestURI || '').matchAll(/[?&]command=([^&]*)/g)].map((m) => decodeURIComponent(m[1].replace(/\\+/g, ' '))).join(' ');\n    const item = `${kind} ${e.verb} ${ref.resource || ''}${ref.subresource ? `/${ref.subresource}` : ''} ${ref.namespace ? `${ref.namespace}/` : ''}${ref.name || ''}${cmd ? ` $ ${cmd.slice(0, 80)}` : ''}`;\n    g.items[item] = (g.items[item] || 0) + 1;\n  }\n}\nconst schema = { type: 'object', properties: { summary: { type: 'string' }, concern: { type: 'string', enum: ['routine', 'unusual', 'suspicious'] } }, required: ['summary', 'concern'] };\nconst system = 'You review Kubernetes API activity by one identity from one source IP in a home cluster run by a single administrator. In two plain-text sentences (no markdown), summarise what was done (exec into pods with which commands, secrets read, RBAC changed). Judge: routine (typical admin maintenance from the LAN, e.g. system:admin from 10.x), unusual, or suspicious (unknown identity, external IP, shells in sensitive namespaces, secret listing across namespaces).';\nconst out = [];\nfor (const g of Object.values(groups)) {\n  const sig = `${g.key}|${[...g.kinds].sort().join(',')}`;\n  if (state.notified[sig] && now - state.notified[sig] < 3600000) continue;\n  // RBAC changes and secret reads first; repeated identical calls collapse.\n  const rank = (i) => (i.startsWith('rbac') ? 0 : i.startsWith('secret') ? 1 : 2);\n  const items = Object.entries(g.items).sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1])\n    .map(([i, n]) => (n > 1 ? `${i} (x${n})` : i));\n  const shown = items.slice(0, 14);\n  if (items.length > shown.length) shown.push(`…and ${items.length - shown.length} more distinct call(s)`);\n  const facts = { identity: g.user, source_ip: g.ip, clients: [...g.agents], activity: shown };\n  let a;\n  try {\n    a = await llmJson(system, facts, schema, 300);\n    a.model = env('LLM_MODEL');\n  } catch (error) {\n    a = { summary: `Local model unavailable (${errText(error)}).`, concern: 'unusual', model: 'fallback' };\n  }\n  await notify('SECURITY', {\n    title: `Kubernetes: ${[...g.kinds].join(', ')} by ${g.user} from ${g.ip} - was this you?`,\n    message: [a.summary, '', ...shown.map((i) => `• ${i}`), '', `Client: ${[...g.agents].join(', ') || '?'}`, `Model: ${a.concern} (${a.model})`].join('\\n').slice(0, 3500),\n    priority: a.concern === 'suspicious' ? 5 : a.concern === 'unusual' ? 4 : 3,\n    actions: [\n      { action: 'http', label: 'It was me', url: actionUrl('security/kube', { a: 'kube_ack', u: g.user, ip: g.ip }) },\n      { action: 'http', label: 'Not me', url: actionUrl('security/kube', { a: 'kube_notme', u: g.user, ip: g.ip }) },\n    ],\n  });\n  state.notified[sig] = now;\n  out.push({ json: { user: g.user, ip: g.ip, concern: a.concern } });\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "f36c3b80-3b4f-5ce0-b607-5bc7f5aaa43e",
+      "name": "Action link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        360
+      ],
+      "parameters": {
+        "httpMethod": [
+          "GET",
+          "POST"
+        ],
+        "path": "security/kube",
+        "responseMode": "responseNode",
+        "options": {},
+        "multipleMethods": true
+      },
+      "webhookId": "7d242bf5-8db0-5adb-9d68-37d0926877ff"
+    },
+    {
+      "id": "26e9d621-9cdc-55e5-8b8f-91fdfb0af8c0",
+      "name": "Confirmation page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  // Decisions go to the Actions room: anything with a signed action link\n  // (action 'http'; plain 'view' links don't count) and the result of acting\n  // on one (outcome: true). The title says which topic room it belongs to.\n  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.\n  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {\n    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };\n    room = 'ACTIONS';\n  }\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// GET on a button link (from Matrix): show what will happen and a button that\n// POSTs the same signed link. Nothing changes on GET, so link previews are safe.\nconst q = $json.query || {};\nconst describe = {\n  block: () => [`Block ${q.ip}?`, `Adds ${q.ip} to the UniFi block group for ${env('SEC_BLOCK_DAYS', '30')} days.`, 'Block'],\n  unblock: () => [`Unblock ${q.ip}?`, `Removes ${q.ip} from the UniFi block group.`, 'Unblock'],\n  ignore: () => [`Ignore ${q.ip}?`, `No alerts about ${q.ip} for ${env('SEC_IGNORE_DAYS', '7')} days.`, 'Ignore'],\n  retry: () => ['Retry in FileBot?', `Removes ${q.path} from the AMC exclude list so the next pass processes it again.`, 'Retry'],\n  write: () => ['Write clean audio?', `Writes the clean audio tracks for ${q.path}.`, 'Write clean audio'],\n  restart: () => [`Restart ${q.ns}/${q.name}?`, `Rolling restart of the ${q.kind} ${q.ns}/${q.name}.`, 'Restart'],\n  delete_pod: () => [`Restart ${q.name}?`, `Deletes pod ${q.ns}/${q.name}; its StatefulSet recreates it.`, 'Restart pod'],\n  restart_vpn: () => ['Restart every VPN backend?', 'Rolling restart of all vpn-proxy backends in media. Routes and the kill switch are not touched.', 'Restart VPN backends'],\n  flush_dns: () => ['Flush the DNS cache?', 'Clears the Technitium resolver cache so failed lookups are retried upstream.', 'Flush cache'],\n  falco_mute: () => ['Mute this Falco detection?', `No notifications for this rule/workload/executable for ${env('FALCO_MUTE_DAYS', '30')} days. Loki keeps the events; add a reviewed runtime-policy entry to classify it permanently.`, 'Mute'],\n  dev_block: () => [`Block ${q.n || q.mac}?`, `UniFi blocks client ${q.mac} from the network until you unblock it.`, 'Block device'],\n  dev_unblock: () => [`Unblock ${q.n || q.mac}?`, `UniFi lets client ${q.mac} connect again.`, 'Unblock'],\n  dns_block: () => [`Block ${q.d} in DNS?`, `Adds ${q.d} (and its subdomains) to the blocked zone on every Technitium pod.`, 'Block domain'],\n  dns_unblock: () => [`Unblock ${q.d}?`, `Removes ${q.d} from the blocked zone on every Technitium pod.`, 'Unblock'],\n  dns_ignore: () => [`Ignore ${q.d}?`, `No DNS alerts about ${q.d} for ${env('SEC_IGNORE_DAYS', '7')} days.`, 'Ignore'],\n  kube_ack: () => ['Yes, this was me', `No prompts for ${q.u} from ${q.ip} for ${env('KUBE_ACK_HOURS', '12')} hours. The audit log still records everything.`, 'It was me'],\n  kube_notme: () => ['Report as NOT you?', `Escalates the access by ${q.u} from ${q.ip} as an incident with containment steps.`, 'Not me'],\n  trivy_accept: () => [`Accept risk for ${q.repo}?`, `Leaves ${q.repo} out of the weekly Trivy digest for ${env('TRIVY_ACCEPT_DAYS', '30')} days.`, 'Accept 30 days'],\n  hs_expire: () => [`Expire tailnet node ${q.n || q.id}?`, 'The node is logged out of the tailnet and must authenticate again.', 'Expire node'],\n  ak_lock: () => [`Lock Authentik user ${q.u}?`, 'Deactivates the account: no new sign-ins until it is unlocked.', 'Lock user'],\n  ak_unlock: () => [`Unlock Authentik user ${q.u}?`, 'Reactivates the account.', 'Unlock'],\n};\nconst problem = verifySigned(q);\nif (problem || !describe[q.a]) {\n  const why = problem || 'unknown action';\n  return { json: { status: 403, message: why, html: page('Link not valid', `Rejected: ${why}.`) } };\n}\nconst [title, body, label] = describe[q.a]();\nconst query = Object.entries(q).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\nconst form = `<form method=\"post\" action=\"?${escHtml(query)}\"><button type=\"submit\">${escHtml(label)}</button></form>`;\nreturn { json: { status: 200, message: title, html: page(title, body, form) } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "notes": "GET only shows a confirm button; the action runs on POST.",
+      "notesInFlow": true
+    },
+    {
+      "id": "8abe2a92-941e-5d85-a683-703dc0c03b0e",
+      "name": "Verify link and run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        460
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  // Decisions go to the Actions room: anything with a signed action link\n  // (action 'http'; plain 'view' links don't count) and the result of acting\n  // on one (outcome: true). The title says which topic room it belongs to.\n  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.\n  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {\n    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };\n    room = 'ACTIONS';\n  }\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// Signed link (POST): acknowledge Kubernetes access, or escalate it.\nconst state = $getWorkflowStaticData('global');\nfor (const key of ['acks', 'incidents']) state[key] = state[key] || {};\nconst q = $json.query || {};\nconst reply = (status, message) => ({ json: { status, message, html: page(status < 300 ? 'Done' : 'Not done', message) } });\nconst problem = verifySigned(q);\nif (problem) return reply(403, `Rejected: ${problem}`);\nconst key = `${q.u}|${q.ip}`;\nif (q.a === 'kube_ack') {\n  const hours = Number(env('KUBE_ACK_HOURS', '12'));\n  state.acks[key] = Date.now() + hours * 3600000;\n  await lokiLog('n8n_security_actions', `action=kube_ack user=\"${q.u}\" ip=${q.ip} hours=${hours} via=link`);\n  return reply(200, `OK - no prompts for ${q.u} from ${q.ip} for ${hours} hours`);\n}\nif (q.a === 'kube_notme') {\n  delete state.acks[key];\n  state.incidents[key] = new Date().toISOString();\n  await lokiLog('n8n_security_actions', `action=kube_notme user=\"${q.u}\" ip=${q.ip} via=link incident=true`);\n  const steps = [\n    `Unrecognised Kubernetes access by ${q.u} from ${q.ip}. Treat the credential as compromised:`,\n    '1. Preserve evidence: Loki {job=\"kube-audit\"} for this user and IP (30-day retention).',\n    q.u.startsWith('system:serviceaccount:')\n      ? `2. Rotate the service account token: delete its token Secret(s) and restart the workloads using ${q.u.split(':').slice(2).join('/')}.`\n      : '2. Rotate the client credential (for system:admin: rotate the RKE2 client-admin certificate and replace every kubeconfig).',\n    `3. Block ${q.ip} if it is not a LAN address, and review recent RBAC and Secret changes.`,\n  ].join('\\n');\n  await notify('SECURITY', { title: `INCIDENT: Kubernetes access not recognised (${q.u})`, message: steps, priority: 5 });\n  await notify('SERVER', { title: `INCIDENT: Kubernetes access not recognised (${q.u})`, message: steps, priority: 5 }).catch(() => null);\n  return reply(200, 'Escalated. Follow the steps posted to the Security room.');\n}\nreturn reply(400, 'Rejected: unknown action');\n",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "b16c5f29-a322-5231-aede-cdbe8164c45f",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        520,
+        360
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": "={{ $json.status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 5 minutes": {
+      "main": [
+        [
+          {
+            "node": "Kubernetes access check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action link": {
+      "main": [
+        [
+          {
+            "node": "Confirmation page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Verify link and run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmation page": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify link and run": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "description": "Every 5 min: exec/attach, secret reads by non-system users and RBAC changes from the audit log, per identity + source IP -> 'was this you?' with It was me / Not me links."
+  }
+}

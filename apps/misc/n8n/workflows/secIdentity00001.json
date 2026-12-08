@@ -1,0 +1,181 @@
+{
+  "id": "secIdentity00001",
+  "name": "Security: tailnet and sign-in events",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "id": "89b59152-3322-5491-842b-181520ecc29c",
+      "name": "Every 5 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/5 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e92fc7d1-313f-5cdc-8989-e70c14480e37",
+      "name": "tailnet and sign-in events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  // Decisions go to the Actions room: anything with a signed action link\n  // (action 'http'; plain 'view' links don't count) and the result of acting\n  // on one (outcome: true). The title says which topic room it belongs to.\n  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.\n  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {\n    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };\n    room = 'ACTIONS';\n  }\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// ---- local LLM (qwen-flash on the GB10): structured JSON output ----\n// Returns the parsed object, or throws so the caller can fall back to a rule.\nconst llmJson = async (system, facts, schema, maxTokens = 500) => {\n  const res = await helpers.httpRequest({\n    method: 'POST', url: env('LLM_URL'), json: true, timeout: 90000,\n    body: {\n      model: env('LLM_MODEL'),\n      temperature: 0.2,\n      max_tokens: maxTokens,\n      chat_template_kwargs: { enable_thinking: false },\n      response_format: { type: 'json_schema', json_schema: { name: 'assessment', schema } },\n      messages: [\n        { role: 'system', content: system },\n        { role: 'user', content: JSON.stringify(facts) },\n      ],\n    },\n  });\n  return JSON.parse(res.choices[0].message.content);\n};\n// ---- end local LLM ----\n// Every 5 minutes: new Headscale (tailnet) nodes, and Authentik events worth a\n// human look: failed-login bursts, a login from a country/network the user has\n// not used before, impersonation, password changes, and changes to users,\n// groups, tokens and applications. First run records a baseline only.\nconst state = $getWorkflowStaticData('global');\nfor (const key of ['nodes', 'places', 'notified']) state[key] = state[key] || {};\nconst now = Date.now();\nfor (const [k, t] of Object.entries(state.notified)) if (now - t > 86400000) delete state.notified[k];\nconst out = [];\nconst llmLine = async (facts) => {\n  const schema = { type: 'object', properties: { summary: { type: 'string' }, concern: { type: 'string', enum: ['low', 'medium', 'high'] } }, required: ['summary', 'concern'] };\n  try {\n    const a = await llmJson('You review one identity event from a home network (Authentik single sign-on or the Headscale tailnet). In two plain-text sentences (no markdown), say what happened and whether it looks like normal use or an attack (password spraying, stolen session, unknown device). Concern: low, medium or high.', facts, schema, 250);\n    return { ...a, model: env('LLM_MODEL') };\n  } catch (error) {\n    return { summary: `Local model unavailable (${errText(error)}).`, concern: 'medium', model: 'fallback' };\n  }\n};\n\n// ---- Headscale\nif (env('HEADSCALE_API_KEY')) {\n  try {\n    const res = await helpers.httpRequest({ url: `${env('HEADSCALE_URL')}/api/v1/node`, json: true, timeout: 20000,\n      headers: { Authorization: `Bearer ${env('HEADSCALE_API_KEY')}` } });\n    const nodes = res.nodes || [];\n    const baseline = !state.nodesBaselined;\n    for (const n of nodes) {\n      if (state.nodes[n.id]) continue;\n      state.nodes[n.id] = { at: now, name: n.givenName || n.name };\n      if (baseline) continue;\n      const facts = { system: 'headscale', event: 'new node registered', name: n.givenName || n.name, user: n.user && n.user.name,\n        register_method: n.registerMethod, ips: n.ipAddresses, created: n.createdAt, tags: n.tags };\n      const a = await llmLine(facts);\n      await notify('SECURITY', {\n        title: `Tailnet: new node ${facts.name} (${facts.user || '?'})`,\n        message: [a.summary, '', `Registered ${facts.created || '?'} via ${facts.register_method || '?'} · IPs ${(facts.ips || []).join(', ')}`, `Model: ${a.concern} (${a.model})`].join('\\n'),\n        priority: a.concern === 'high' ? 4 : 3,\n        actions: [{ action: 'http', label: 'Expire node', url: actionUrl('security/identity', { a: 'hs_expire', id: n.id, n: String(facts.name).slice(0, 40) }) }],\n      });\n      out.push({ json: { headscale: n.id } });\n    }\n    state.nodesBaselined = state.nodesBaselined || new Date(now).toISOString();\n  } catch (error) {\n    console.log(`Headscale: ${errText(error)}`);\n  }\n}\n\n// ---- Authentik\nif (env('AUTHENTIK_TOKEN')) {\n  try {\n    const since = state.akSince || new Date(now - 10 * 60 * 1000).toISOString();\n    const events = [];\n    for (let page = 1; page <= 10; page += 1) {\n      const res = await helpers.httpRequest({ url: `${env('AUTHENTIK_URL')}/api/v3/events/events/`, json: true, timeout: 30000,\n        qs: { ordering: '-created', page_size: 100, page }, headers: { Authorization: `Bearer ${env('AUTHENTIK_TOKEN')}` } });\n      const batch = (res.results || []).filter((e) => e.created > since);\n      events.push(...batch);\n      if (batch.length < (res.results || []).length || !(res.pagination && res.pagination.next)) break;\n    }\n    if (events.length) state.akSince = events.map((e) => e.created).sort().pop();\n    else state.akSince = state.akSince || since;\n    const firstRun = !state.akBaselined;\n    state.akBaselined = state.akBaselined || new Date(now).toISOString();\n    const findings = [];\n    // Failed-login bursts per username + client IP.\n    const failed = {};\n    for (const e of events.filter((x) => x.action === 'login_failed')) {\n      const u = (e.context && e.context.username) || (e.user && e.user.username) || '?';\n      const k = `${u}|${e.client_ip}`;\n      (failed[k] = failed[k] || { user: u, ip: e.client_ip, n: 0, geo: e.context && e.context.geo }).n += 1;\n    }\n    const threshold = Number(env('AUTHENTIK_FAILED_THRESHOLD', '5'));\n    for (const f of Object.values(failed)) if (f.n >= threshold) findings.push({ key: `failed|${f.user}|${f.ip}`, title: `${f.n} failed logins for ${f.user} from ${f.ip}`, facts: { event: 'failed login burst', ...f } });\n    for (const e of events) {\n      const user = (e.user && e.user.username) || '?';\n      const ctx = e.context || {};\n      if (user === 'n8n-security') continue;\n      if (e.action === 'login') {\n        // Authentik has no GeoIP database here, so fall back to the /16 of the\n        // client address when country/ASN are missing.\n        const ip16 = String(e.client_ip || '').split('.').slice(0, 2).join('.');\n        const place = ctx.geo || ctx.asn\n          ? `${(ctx.geo && ctx.geo.country) || '?'}|${(ctx.asn && ctx.asn.asn) || '?'}`\n          : `net ${ip16}.0.0/16`;\n        const known = state.places[user] = state.places[user] || {};\n        if (!known[place]) {\n          known[place] = now;\n          if (!firstRun && Object.keys(known).length > 1) findings.push({ key: `place|${user}|${place}`, pk: e.user && e.user.pk, user,\n            title: `${user} signed in from a new place: ${(ctx.geo && [ctx.geo.city, ctx.geo.country].filter(Boolean).join(', ')) || place} (${(ctx.asn && ctx.asn.as_org) || e.client_ip})`,\n            facts: { event: 'login from new country/network', user, ip: e.client_ip, geo: ctx.geo, asn: ctx.asn, known_places: Object.keys(known).length - 1 } });\n        }\n      } else if (['impersonation_started', 'password_set', 'suspicious_request', 'secret_rotate'].includes(e.action)\n        || (/^model_(created|updated|deleted)$/.test(e.action) && ctx.model && /^(user|group|token|application|provider)/i.test(String(ctx.model.model_name || '')))) {\n        findings.push({ key: `${e.pk}`, pk: e.user && e.user.pk, user, title: `Authentik: ${e.action.replace(/_/g, ' ')} by ${user}${ctx.model ? ` (${ctx.model.model_name} ${ctx.model.name || ''})` : ''}`,\n          facts: { event: e.action, user, ip: e.client_ip, model: ctx.model, geo: ctx.geo } });\n      }\n    }\n    const cap = Number(env('SEC_MAX_NOTIFICATIONS_PER_RUN', '5'));\n    for (const f of findings.slice(0, cap)) {\n      if (state.notified[f.key]) continue;\n      const a = await llmLine(f.facts);\n      const actions = f.pk ? [{ action: 'http', label: `Lock ${String(f.user).slice(0, 20)}`, url: actionUrl('security/identity', { a: 'ak_lock', pk: f.pk, u: f.user }) }] : [];\n      await notify('SECURITY', { title: f.title, message: [a.summary, '', `Model: ${a.concern} (${a.model})`].join('\\n'), priority: a.concern === 'high' ? 4 : 3, actions });\n      state.notified[f.key] = now;\n      out.push({ json: { authentik: f.key } });\n    }\n  } catch (error) {\n    console.log(`Authentik: ${errText(error)}`);\n  }\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "d8201e9c-172c-5cfe-a551-8a5fca29a2c3",
+      "name": "Action link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        360
+      ],
+      "parameters": {
+        "httpMethod": [
+          "GET",
+          "POST"
+        ],
+        "path": "security/identity",
+        "responseMode": "responseNode",
+        "options": {},
+        "multipleMethods": true
+      },
+      "webhookId": "f012fc54-323d-5246-8aec-6cd2676a1afb"
+    },
+    {
+      "id": "a593f3d4-631c-5bf8-9d96-511344484406",
+      "name": "Confirmation page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  // Decisions go to the Actions room: anything with a signed action link\n  // (action 'http'; plain 'view' links don't count) and the result of acting\n  // on one (outcome: true). The title says which topic room it belongs to.\n  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.\n  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {\n    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };\n    room = 'ACTIONS';\n  }\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// GET on a button link (from Matrix): show what will happen and a button that\n// POSTs the same signed link. Nothing changes on GET, so link previews are safe.\nconst q = $json.query || {};\nconst describe = {\n  block: () => [`Block ${q.ip}?`, `Adds ${q.ip} to the UniFi block group for ${env('SEC_BLOCK_DAYS', '30')} days.`, 'Block'],\n  unblock: () => [`Unblock ${q.ip}?`, `Removes ${q.ip} from the UniFi block group.`, 'Unblock'],\n  ignore: () => [`Ignore ${q.ip}?`, `No alerts about ${q.ip} for ${env('SEC_IGNORE_DAYS', '7')} days.`, 'Ignore'],\n  retry: () => ['Retry in FileBot?', `Removes ${q.path} from the AMC exclude list so the next pass processes it again.`, 'Retry'],\n  write: () => ['Write clean audio?', `Writes the clean audio tracks for ${q.path}.`, 'Write clean audio'],\n  restart: () => [`Restart ${q.ns}/${q.name}?`, `Rolling restart of the ${q.kind} ${q.ns}/${q.name}.`, 'Restart'],\n  delete_pod: () => [`Restart ${q.name}?`, `Deletes pod ${q.ns}/${q.name}; its StatefulSet recreates it.`, 'Restart pod'],\n  restart_vpn: () => ['Restart every VPN backend?', 'Rolling restart of all vpn-proxy backends in media. Routes and the kill switch are not touched.', 'Restart VPN backends'],\n  flush_dns: () => ['Flush the DNS cache?', 'Clears the Technitium resolver cache so failed lookups are retried upstream.', 'Flush cache'],\n  falco_mute: () => ['Mute this Falco detection?', `No notifications for this rule/workload/executable for ${env('FALCO_MUTE_DAYS', '30')} days. Loki keeps the events; add a reviewed runtime-policy entry to classify it permanently.`, 'Mute'],\n  dev_block: () => [`Block ${q.n || q.mac}?`, `UniFi blocks client ${q.mac} from the network until you unblock it.`, 'Block device'],\n  dev_unblock: () => [`Unblock ${q.n || q.mac}?`, `UniFi lets client ${q.mac} connect again.`, 'Unblock'],\n  dns_block: () => [`Block ${q.d} in DNS?`, `Adds ${q.d} (and its subdomains) to the blocked zone on every Technitium pod.`, 'Block domain'],\n  dns_unblock: () => [`Unblock ${q.d}?`, `Removes ${q.d} from the blocked zone on every Technitium pod.`, 'Unblock'],\n  dns_ignore: () => [`Ignore ${q.d}?`, `No DNS alerts about ${q.d} for ${env('SEC_IGNORE_DAYS', '7')} days.`, 'Ignore'],\n  kube_ack: () => ['Yes, this was me', `No prompts for ${q.u} from ${q.ip} for ${env('KUBE_ACK_HOURS', '12')} hours. The audit log still records everything.`, 'It was me'],\n  kube_notme: () => ['Report as NOT you?', `Escalates the access by ${q.u} from ${q.ip} as an incident with containment steps.`, 'Not me'],\n  trivy_accept: () => [`Accept risk for ${q.repo}?`, `Leaves ${q.repo} out of the weekly Trivy digest for ${env('TRIVY_ACCEPT_DAYS', '30')} days.`, 'Accept 30 days'],\n  hs_expire: () => [`Expire tailnet node ${q.n || q.id}?`, 'The node is logged out of the tailnet and must authenticate again.', 'Expire node'],\n  ak_lock: () => [`Lock Authentik user ${q.u}?`, 'Deactivates the account: no new sign-ins until it is unlocked.', 'Lock user'],\n  ak_unlock: () => [`Unlock Authentik user ${q.u}?`, 'Reactivates the account.', 'Unlock'],\n};\nconst problem = verifySigned(q);\nif (problem || !describe[q.a]) {\n  const why = problem || 'unknown action';\n  return { json: { status: 403, message: why, html: page('Link not valid', `Rejected: ${why}.`) } };\n}\nconst [title, body, label] = describe[q.a]();\nconst query = Object.entries(q).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\nconst form = `<form method=\"post\" action=\"?${escHtml(query)}\"><button type=\"submit\">${escHtml(label)}</button></form>`;\nreturn { json: { status: 200, message: title, html: page(title, body, form) } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "notes": "GET only shows a confirm button; the action runs on POST.",
+      "notesInFlow": true
+    },
+    {
+      "id": "4838b3f6-5ec1-5b99-9c0a-7b8a98910b99",
+      "name": "Verify link and run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        460
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  // Decisions go to the Actions room: anything with a signed action link\n  // (action 'http'; plain 'view' links don't count) and the result of acting\n  // on one (outcome: true). The title says which topic room it belongs to.\n  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.\n  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {\n    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };\n    room = 'ACTIONS';\n  }\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// Signed link (POST): expire a Headscale node, or lock / unlock an Authentik user.\nconst q = $json.query || {};\nconst reply = (status, message) => ({ json: { status, message, html: page(status < 300 ? 'Done' : 'Not done', message) } });\nconst problem = verifySigned(q);\nif (problem) return reply(403, `Rejected: ${problem}`);\ntry {\n  if (q.a === 'hs_expire') {\n    if (!/^\\d+$/.test(String(q.id))) return reply(400, 'Rejected: bad node id');\n    await helpers.httpRequest({ method: 'POST', url: `${env('HEADSCALE_URL')}/api/v1/node/${q.id}/expire`, json: true, timeout: 20000,\n      headers: { Authorization: `Bearer ${env('HEADSCALE_API_KEY')}` }, body: {} });\n    await lokiLog('n8n_security_actions', `action=hs_expire node=${q.id} via=link`);\n    await notify('SECURITY', { outcome: true, title: `Expired tailnet node ${q.n || q.id}`, message: 'It must log in again before it can reach the tailnet.' });\n    return reply(200, `Expired node ${q.n || q.id}`);\n  }\n  if (q.a === 'ak_lock' || q.a === 'ak_unlock') {\n    if (!/^\\d+$/.test(String(q.pk))) return reply(400, 'Rejected: bad user id');\n    const active = q.a === 'ak_unlock';\n    await helpers.httpRequest({ method: 'PATCH', url: `${env('AUTHENTIK_URL')}/api/v3/core/users/${q.pk}/`, json: true, timeout: 20000,\n      headers: { Authorization: `Bearer ${env('AUTHENTIK_TOKEN')}` }, body: { is_active: active } });\n    await lokiLog('n8n_security_actions', `action=${q.a} user=\"${q.u}\" pk=${q.pk} via=link`);\n    await notify('SECURITY', {\n      outcome: active, title: `${active ? 'Unlocked' : 'Locked'} Authentik user ${q.u}`,\n      message: active ? 'Sign-in is allowed again.' : 'The account is deactivated; existing sessions end at their next check.',\n      actions: active ? [] : [{ action: 'http', label: 'Undo', url: actionUrl('security/identity', { a: 'ak_unlock', pk: q.pk, u: q.u }) }],\n    });\n    return reply(200, `${active ? 'Unlocked' : 'Locked'} ${q.u}`);\n  }\n} catch (error) {\n  return reply(502, `Failed: ${errText(error)}`);\n}\nreturn reply(400, 'Rejected: unknown action');\n",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "2c13cd58-d733-54c6-bada-780ee5a04779",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        520,
+        360
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": "={{ $json.status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 5 minutes": {
+      "main": [
+        [
+          {
+            "node": "tailnet and sign-in events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action link": {
+      "main": [
+        [
+          {
+            "node": "Confirmation page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Verify link and run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmation page": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify link and run": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "description": "Every 5 min: new Headscale nodes; Authentik failed-login bursts, logins from new places, impersonation, password and admin changes -> Security room with Expire node / Lock user links."
+  }
+}
