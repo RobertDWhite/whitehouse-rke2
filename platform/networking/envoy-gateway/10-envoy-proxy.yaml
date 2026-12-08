@@ -45,3 +45,42 @@ spec:
         annotations:
           metallb.universe.tf/address-pool: lan-pool
           metallb.universe.tf/loadBalancerIPs: "10.99.5.110"
+  # Envoy Gateway's default JSON access-log fields, plus cf-connecting-ip.
+  # Public traffic arrives through cloudflared, so downstream_remote_address
+  # is a pod IP; CrowdSec (local/envoy-json) and the n8n edge-scan workflow
+  # read cf-connecting-ip only when that peer is in the pod network.
+  telemetry:
+    accessLog:
+      settings:
+        - format:
+            type: JSON
+            json:
+              "start_time": "%START_TIME%"
+              "method": "%REQ(:METHOD)%"
+              "x-envoy-origin-path": "%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%"
+              "protocol": "%PROTOCOL%"
+              "response_code": "%RESPONSE_CODE%"
+              "response_flags": "%RESPONSE_FLAGS%"
+              "response_code_details": "%RESPONSE_CODE_DETAILS%"
+              "connection_termination_details": "%CONNECTION_TERMINATION_DETAILS%"
+              "upstream_transport_failure_reason": "%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+              "bytes_received": "%BYTES_RECEIVED%"
+              "bytes_sent": "%BYTES_SENT%"
+              "duration": "%DURATION%"
+              "x-envoy-upstream-service-time": "%RESP(X-ENVOY-UPSTREAM-SERVICE-TIME)%"
+              "x-forwarded-for": "%REQ(X-FORWARDED-FOR)%"
+              "user-agent": "%REQ(USER-AGENT)%"
+              "x-request-id": "%REQ(X-REQUEST-ID)%"
+              ":authority": "%REQ(:AUTHORITY)%"
+              "upstream_host": "%UPSTREAM_HOST%"
+              "upstream_cluster": "%UPSTREAM_CLUSTER%"
+              "upstream_local_address": "%UPSTREAM_LOCAL_ADDRESS%"
+              "downstream_local_address": "%DOWNSTREAM_LOCAL_ADDRESS%"
+              "downstream_remote_address": "%DOWNSTREAM_REMOTE_ADDRESS%"
+              "requested_server_name": "%REQUESTED_SERVER_NAME%"
+              "route_name": "%ROUTE_NAME%"
+              "cf-connecting-ip": "%REQ(CF-CONNECTING-IP)%"
+          sinks:
+            - type: File
+              file:
+                path: /dev/stdout

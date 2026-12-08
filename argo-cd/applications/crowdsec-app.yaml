@@ -77,7 +77,7 @@ spec:
                   filter: evt.Parsed.program == 'envoy'
                   onsuccess: next_stage
                   name: local/envoy-json
-                  description: Envoy Gateway JSON logs; source address only, never client-supplied XFF
+                  description: Envoy Gateway JSON logs; socket peer, or Cloudflare's CF-Connecting-IP when the peer is a pod (cloudflared), never XFF
                   nodes:
                   - filter: TrimSpace(evt.Parsed.message) startsWith "{" && UnmarshalJSON(evt.Parsed.message,
                       evt.Unmarshaled, "envoy") in ["", nil]
@@ -86,12 +86,25 @@ spec:
                       expression: evt.Unmarshaled.envoy.start_time
                     - parsed: raw_remote_addr
                       expression: evt.Unmarshaled.envoy.downstream_remote_address
-                    - parsed: remote_addr
+                    # Public traffic reaches Envoy through cloudflared, so the
+                    # socket peer is a pod IP (10.42.0.0/16) and was whitelisted
+                    # as private: until 2026-12-08 CrowdSec raised no alert at
+                    # all. Cloudflare's edge overwrites CF-Connecting-IP, so it is
+                    # trusted only when the peer is in the pod network; direct
+                    # (port-forwarded) and LAN clients keep their socket address.
+                    - parsed: peer_addr
                       expression: |
                         let address = evt.Unmarshaled.envoy.downstream_remote_address ?? '';
                         let last_colon = lastIndexOf(address, ':');
                         let addr = last_colon >= 0 ? address[:last_colon] : address;
                         TrimPrefix(TrimSuffix(addr, "]"), "[")
+                    - parsed: cf_connecting_ip
+                      expression: TrimSpace(evt.Unmarshaled.envoy["cf-connecting-ip"] ?? '')
+                    - parsed: remote_addr
+                      expression: |
+                        let cf = evt.Parsed.cf_connecting_ip;
+                        let peer = evt.Parsed.peer_addr;
+                        cf != '' && IsIP(cf) && IsIPV4(peer) && IpInRange(peer, "10.42.0.0/16") ? cf : peer
                     - parsed: request
                       expression: evt.Unmarshaled.envoy["x-envoy-origin-path"]
                     - parsed: verb
