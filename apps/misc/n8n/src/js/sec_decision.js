@@ -1,6 +1,7 @@
 //@include lib_common
 //@include lib_ip
 //@include lib_unifi
+//@include lib_cf
 // Phone button -> verify the signed link, then block / unblock / ignore.
 const state = $getWorkflowStaticData('global');
 for (const key of ['ignored', 'blocks', 'notified']) state[key] = state[key] || {};
@@ -50,15 +51,31 @@ try {
 if (action === 'block') {
   const days = Number(env('SEC_BLOCK_DAYS', '30'));
   const expires = new Date(Date.now() + days * day).toISOString();
-  state.blocks[ip] = { at: new Date().toISOString(), expires };
-  await lokiLog('n8n_security_actions', `action=block ip=${ip} result=${changed ? 'added' : 'already_present'} expires=${expires} via=link`);
+  const previous = state.blocks[ip] || {};
+  let cf = previous.cf || null;
+  let edge = 'Cloudflare edge block not configured: traffic through the tunnel is not blocked.';
+  if (cfConfigured()) {
+    try {
+      if (!cf) cf = await cfBlock(ip, `n8n security block until ${expires.slice(0, 10)}`);
+      edge = 'Also blocked at the Cloudflare edge (tunnel traffic).';
+    } catch (error) {
+      edge = `Cloudflare edge block failed: ${errText(error)}`;
+    }
+  }
+  state.blocks[ip] = { at: new Date().toISOString(), expires, ...(cf ? { cf } : {}) };
+  await lokiLog('n8n_security_actions', `action=block ip=${ip} result=${changed ? 'added' : 'already_present'} cloudflare=${cf ? 'yes' : 'no'} expires=${expires} via=link`);
   await notify('SECURITY', {
     title: `Blocked ${ip}`, priority: 2, tags: ['no_entry'],
-    message: `${changed ? 'Added to' : 'Already in'} the UniFi block group; expires ${expires.slice(0, 10)}.`,
+    message: `${changed ? 'Added to' : 'Already in'} the UniFi block group; expires ${expires.slice(0, 10)}. ${edge}`,
     actions: [{ action: 'http', label: 'Undo',
       url: actionUrl('security/decision', { a: 'unblock', ip }) }],
   });
   return reply(200, `Blocked ${ip} until ${expires.slice(0, 10)}`);
+}
+try {
+  await cfUnblock((state.blocks[ip] || {}).cf);
+} catch (error) {
+  console.log(`Cloudflare unblock failed: ${errText(error)}`);
 }
 delete state.blocks[ip];
 await lokiLog('n8n_security_actions', `action=unblock ip=${ip} result=${changed ? 'removed' : 'not_present'} via=link`);

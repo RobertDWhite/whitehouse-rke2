@@ -12,6 +12,18 @@ const describe = {
   delete_pod: () => [`Restart ${q.name}?`, `Deletes pod ${q.ns}/${q.name}; its StatefulSet recreates it.`, 'Restart pod'],
   restart_vpn: () => ['Restart every VPN backend?', 'Rolling restart of all vpn-proxy backends in media. Routes and the kill switch are not touched.', 'Restart VPN backends'],
   flush_dns: () => ['Flush the DNS cache?', 'Clears the Technitium resolver cache so failed lookups are retried upstream.', 'Flush cache'],
+  falco_mute: () => ['Mute this Falco detection?', `No notifications for this rule/workload/executable for ${env('FALCO_MUTE_DAYS', '30')} days. Loki keeps the events; add a reviewed runtime-policy entry to classify it permanently.`, 'Mute'],
+  dev_block: () => [`Block ${q.n || q.mac}?`, `UniFi blocks client ${q.mac} from the network until you unblock it.`, 'Block device'],
+  dev_unblock: () => [`Unblock ${q.n || q.mac}?`, `UniFi lets client ${q.mac} connect again.`, 'Unblock'],
+  dns_block: () => [`Block ${q.d} in DNS?`, `Adds ${q.d} (and its subdomains) to the blocked zone on every Technitium pod.`, 'Block domain'],
+  dns_unblock: () => [`Unblock ${q.d}?`, `Removes ${q.d} from the blocked zone on every Technitium pod.`, 'Unblock'],
+  dns_ignore: () => [`Ignore ${q.d}?`, `No DNS alerts about ${q.d} for ${env('SEC_IGNORE_DAYS', '7')} days.`, 'Ignore'],
+  kube_ack: () => ['Yes, this was me', `No prompts for ${q.u} from ${q.ip} for ${env('KUBE_ACK_HOURS', '12')} hours. The audit log still records everything.`, 'It was me'],
+  kube_notme: () => ['Report as NOT you?', `Escalates the access by ${q.u} from ${q.ip} as an incident with containment steps.`, 'Not me'],
+  trivy_accept: () => [`Accept risk for ${q.repo}?`, `Leaves ${q.repo} out of the weekly Trivy digest for ${env('TRIVY_ACCEPT_DAYS', '30')} days.`, 'Accept 30 days'],
+  hs_expire: () => [`Expire tailnet node ${q.n || q.id}?`, 'The node is logged out of the tailnet and must authenticate again.', 'Expire node'],
+  ak_lock: () => [`Lock Authentik user ${q.u}?`, 'Deactivates the account: no new sign-ins until it is unlocked.', 'Lock user'],
+  ak_unlock: () => [`Unlock Authentik user ${q.u}?`, 'Reactivates the account.', 'Unlock'],
 };
 const problem = verifySigned(q);
 if (problem || !describe[q.a]) {

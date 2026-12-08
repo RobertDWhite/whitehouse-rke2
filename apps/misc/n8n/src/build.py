@@ -23,7 +23,21 @@ def js(name):
     def include(match):
         return (HERE / "js" / f"{match.group(1)}.js").read_text().rstrip() + "\n"
 
-    return re.sub(r"^//@include (\w+)\n", include, text, flags=re.M).rstrip() + "\n"
+    text = re.sub(r"^//@include (\w+)\n", include, text, flags=re.M).rstrip() + "\n"
+    if "__FALCO_PIPELINE__" in text:
+        # Same expected-activity classifier as the Loki rules and SOC panels
+        # (observability/observability/security/runtime_policy.py).
+        text = text.replace("__FALCO_PIPELINE__", json.dumps(falco_pipeline()))
+    return text
+
+
+def falco_pipeline():
+    import importlib.util
+    path = HERE.parents[3] / "observability" / "observability" / "security" / "runtime_policy.py"
+    spec = importlib.util.spec_from_file_location("runtime_policy", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.pipeline()
 
 
 def nid(wf, name):
@@ -159,10 +173,61 @@ sec.link(dec, apply_, 1)
 sec.link(conf, resp)
 sec.link(apply_, resp)
 
+cs = sec.schedule("Every 5 min: CrowdSec", [0, -220], "*/5 * * * *")
+cs_poll = sec.code("CrowdSec detections (Loki)", [240, -220], "sec_crowdsec_poll",
+                   notes="Local CrowdSec decisions with the client IP (job=crowdsec_decisions).")
+edge = sec.schedule("Every 15 min: edge", [0, -440], "*/15 * * * *")
+edge_poll = sec.code("Edge scanners (Envoy logs)", [240, -440], "sec_edge_poll",
+                     notes="Public gateway clients probing exploit paths or causing many 4xx; also feeds the retro-hunt ledger.")
+sec.chain(cs, cs_poll, tri)
+sec.chain(edge, edge_poll, tri)
+
 sched = sec.schedule("Daily 04:15", [0, 760], "15 4 * * *")
 exp = sec.code("Expire old blocks", [260, 760], "sec_expire")
 sec.chain(sched, exp)
 sec.dump()
+
+# ---------------------------------------------------------------- more security flows
+def poll_flow(wid, name, description, cron, label, script, path=None, action=None, note=None):
+    wf = Workflow(wid, name, description)
+    wf.chain(wf.schedule(label, [0, 0], cron), wf.code(name.split(": ", 1)[-1], [260, 0], script, notes=note))
+    if path:
+        wf.action_endpoint([0, 260], path, action)
+    wf.dump()
+
+
+poll_flow("secFalcoTriage01", "Security: Falco runtime triage",
+          "Every 10 min: Falco Error+ events the reviewed runtime policy does not classify as expected -> "
+          "local-LLM verdict -> Security room with Mute 30d / Restart links and a draft runtime-policy entry.",
+          "*/10 * * * *", "Every 10 minutes", "sec_falco_poll", "security/falco", "sec_falco_action",
+          note="Uses the runtime_policy.py classifier, injected at build time.")
+poll_flow("secNewDevice0001", "Security: new network devices",
+          "Every 5 min: UniFi clients never seen before (baseline on first run; guests recorded only) -> "
+          "local-LLM note on vendor/network fit -> Security room with a Block device link.",
+          "*/5 * * * *", "Every 5 minutes", "sec_device_poll", "security/device", "sec_device_action")
+poll_flow("secDnsThreats001", "Security: DNS lookups of known-bad domains",
+          "Every 15 min: Technitium query logs (all pods) matched against MISP domain indicators, including "
+          "parent domains -> Security room with Block domain / Block device / Ignore links.",
+          "*/15 * * * *", "Every 15 minutes", "sec_dns_poll", "security/dns", "sec_dns_action")
+poll_flow("secKubeAccess001", "Security: Kubernetes access check",
+          "Every 5 min: exec/attach, secret reads by non-system users and RBAC changes from the audit log, "
+          "per identity + source IP -> 'was this you?' with It was me / Not me links.",
+          "*/5 * * * *", "Every 5 minutes", "sec_kube_poll", "security/kube", "sec_kube_action")
+poll_flow("secTrivyDigest01", "Security: weekly Trivy digest",
+          "Monday 09:00: Critical CVEs with a fixed version in running images (new since last week called out) -> "
+          "local-LLM prioritised digest with Accept 30d links.",
+          "0 9 * * 1", "Monday 09:00", "sec_trivy_digest", "security/trivy", "sec_trivy_action")
+poll_flow("secIdentity00001", "Security: tailnet and sign-in events",
+          "Every 5 min: new Headscale nodes; Authentik failed-login bursts, logins from new places, impersonation, "
+          "password and admin changes -> Security room with Expire node / Lock user links.",
+          "*/5 * * * *", "Every 5 minutes", "sec_identity_poll", "security/identity", "sec_identity_action")
+poll_flow("secCertWatch0001", "Security: Certificate Transparency watch",
+          "Daily 07:00: new certificates for our zones on crt.sh from issuers we do not use -> Security room.",
+          "0 7 * * *", "Daily 07:00", "sec_ct_poll")
+poll_flow("secRetroHunt0001", "Security: MISP retro-hunt",
+          "Daily 05:00: indicators MISP added in the last day vs. 30 days of observed gateway clients, alerting IPs "
+          "and DNS lookups -> Security room with Block links.",
+          "0 5 * * *", "Daily 05:00", "sec_retro_hunt")
 
 # ---------------------------------------------------------------- media
 med = Workflow(

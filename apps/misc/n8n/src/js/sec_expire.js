@@ -1,5 +1,6 @@
 //@include lib_common
 //@include lib_unifi
+//@include lib_cf
 // Daily: remove expired blocks from the UniFi group. Members added by hand
 // (no ledger entry) get a fresh expiry so the group cannot grow forever.
 const state = $getWorkflowStaticData('global');
@@ -27,7 +28,14 @@ try {
   for (const ip of Object.keys(state.blocks)) if (!group.group_members.includes(ip)) delete state.blocks[ip];
   if (removed.length) {
     await unifi.putGroup({ ...group, group_members: keep });
-    removed.forEach((ip) => delete state.blocks[ip]);
+    for (const ip of removed) {
+      try {
+        await cfUnblock((state.blocks[ip] || {}).cf);
+      } catch (error) {
+        console.log(`Cloudflare unblock of ${ip} failed: ${errText(error)}`);
+      }
+      delete state.blocks[ip];
+    }
   }
 } finally {
   await unifi.logout();

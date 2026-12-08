@@ -30,7 +30,7 @@ try {
       chat_template_kwargs: { enable_thinking: false },
       response_format: { type: 'json_schema', json_schema: { name: 'assessment', schema } },
       messages: [
-        { role: 'system', content: 'You are a security analyst for a home network. You get enrichment data for one external IP that triggered alerts. Write a two or three sentence plain-text assessment (no markdown) of what the IP is and what it did, based only on the evidence, and say when evidence is thin. Then recommend block (drop all its traffic at the firewall for 30 days), watch, or ignore.' },
+        { role: 'system', content: 'You are a security analyst for a home network. You get enrichment data for one external IP that triggered alerts. Sources: "UniFi IPS" = the gateway IPS dropped its packets; "CrowdSec" = a CrowdSec scenario fired on web traffic and CrowdSec banned it for 4 hours; "Edge scan" = it probed exploit paths or caused many 4xx responses on public websites reached through the Cloudflare tunnel; other names are host alerts. Write a two or three sentence plain-text assessment (no markdown) of what the IP is and what it did, based only on the evidence, and say when evidence is thin. A threat-intel analyzer that reports found/listed/malicious counts as a listing even if others do not. Then recommend block (drop all its traffic for 30 days), watch, or ignore.' },
         { role: 'user', content: JSON.stringify(facts) },
       ],
     },

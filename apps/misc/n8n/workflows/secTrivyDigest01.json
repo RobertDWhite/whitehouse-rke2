@@ -1,0 +1,181 @@
+{
+  "id": "secTrivyDigest01",
+  "name": "Security: weekly Trivy digest",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodes": [
+    {
+      "id": "a024d623-c574-5d81-b586-af163635ac56",
+      "name": "Monday 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "55f5afae-eda9-5100-8024-a34a09654c28",
+      "name": "weekly Trivy digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  // Decisions go to the Actions room: anything with a signed action link\n  // (action 'http'; plain 'view' links don't count) and the result of acting\n  // on one (outcome: true). The title says which topic room it belongs to.\n  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.\n  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {\n    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };\n    room = 'ACTIONS';\n  }\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// ---- Kubernetes API client (n8n service account; K8S_TOKEN / K8S_CA) ----\nconst k8sHttps = require('https');\nconst k8s = (method, path, body, contentType) => new Promise((resolve, reject) => {\n  const payload = body === undefined ? '' : JSON.stringify(body);\n  const headers = { Authorization: `Bearer ${env('K8S_TOKEN')}`, Accept: 'application/json' };\n  if (payload) {\n    headers['Content-Type'] = contentType || 'application/json';\n    headers['Content-Length'] = Buffer.byteLength(payload);\n  }\n  const req = k8sHttps.request({\n    host: 'kubernetes.default.svc', port: 443, method, path, headers,\n    ca: env('K8S_CA'), timeout: 20000,\n  }, (res) => {\n    const chunks = [];\n    res.on('data', (c) => chunks.push(c));\n    res.on('end', () => {\n      const text = Buffer.concat(chunks).toString();\n      if (res.statusCode < 200 || res.statusCode >= 300) {\n        reject(new Error(`k8s ${method} ${path.split('?')[0]} -> HTTP ${res.statusCode}`));\n        return;\n      }\n      try { resolve(text ? JSON.parse(text) : null); } catch (e) { resolve(null); }\n    });\n  });\n  req.on('timeout', () => req.destroy(new Error('k8s request timed out')));\n  req.on('error', reject);\n  req.end(payload);\n});\nconst k8sList = async (path) => ((await k8s('GET', path)) || {}).items || [];\n// Same effect as `kubectl rollout restart`.\nconst k8sRestart = (ns, kind, name) => k8s('PATCH',\n  `/apis/apps/v1/namespaces/${encodeURIComponent(ns)}/${kind === 'StatefulSet' ? 'statefulsets' : 'deployments'}/${encodeURIComponent(name)}`,\n  { spec: { template: { metadata: { annotations: { 'n8n.white.fm/restartedAt': new Date().toISOString() } } } } },\n  'application/strategic-merge-patch+json');\nconst k8sDeletePod = (ns, name) => k8s('DELETE', `/api/v1/namespaces/${encodeURIComponent(ns)}/pods/${encodeURIComponent(name)}`);\nconst restartAllowed = (ns) => env('RECOVERY_RESTART_NAMESPACES').split(',').map((s) => s.trim()).filter(Boolean).includes(ns);\n// Deployment / StatefulSet that owns a pod (ReplicaSet name minus its hash).\nconst podOwner = (pod) => {\n  const ref = (pod.metadata.ownerReferences || [])[0];\n  if (!ref) return null;\n  if (ref.kind === 'ReplicaSet') return { kind: 'Deployment', name: ref.name.replace(/-[a-z0-9]{5,10}$/, '') };\n  if (ref.kind === 'StatefulSet' || ref.kind === 'DaemonSet') return { kind: ref.kind, name: ref.name };\n  return { kind: ref.kind, name: ref.name };\n};\nconst ago = (ms) => {\n  const m = Math.round(ms / 60000);\n  if (m < 90) return `${m} min`;\n  const h = Math.round(m / 60);\n  return h < 48 ? `${h} h` : `${Math.round(h / 24)} days`;\n};\n// ---- end Kubernetes API client ----\n// ---- local LLM (qwen-flash on the GB10): structured JSON output ----\n// Returns the parsed object, or throws so the caller can fall back to a rule.\nconst llmJson = async (system, facts, schema, maxTokens = 500) => {\n  const res = await helpers.httpRequest({\n    method: 'POST', url: env('LLM_URL'), json: true, timeout: 90000,\n    body: {\n      model: env('LLM_MODEL'),\n      temperature: 0.2,\n      max_tokens: maxTokens,\n      chat_template_kwargs: { enable_thinking: false },\n      response_format: { type: 'json_schema', json_schema: { name: 'assessment', schema } },\n      messages: [\n        { role: 'system', content: system },\n        { role: 'user', content: JSON.stringify(facts) },\n      ],\n    },\n  });\n  return JSON.parse(res.choices[0].message.content);\n};\n// ---- end local LLM ----\n// Monday 09:00: Critical vulnerabilities with a fixed version available, in\n// images that are running now (Trivy Operator VulnerabilityReports matched to\n// live pods by owner + container). New since the last digest are called out.\n// Reports are paged 25 at a time; only the matching findings are kept.\nconst state = $getWorkflowStaticData('global');\nfor (const key of ['seen', 'accepted']) state[key] = state[key] || {};\nconst now = Date.now();\nfor (const [k, t] of Object.entries(state.accepted)) if (t < now) delete state.accepted[k];\n// Running workloads: \"<ns>|<ReplicaSet/StatefulSet/DaemonSet/Job name>|<container>\"\nconst running = new Set();\nfor (const pod of await k8sList('/api/v1/pods?fieldSelector=status.phase%3DRunning')) {\n  const ref = (pod.metadata.ownerReferences || [])[0];\n  const owner = ref ? ref.name : pod.metadata.name;\n  for (const c of [...(pod.spec.containers || []), ...(pod.spec.initContainers || [])]) running.add(`${pod.metadata.namespace}|${owner}|${c.name}`);\n}\nconst images = {};   // image -> { image, workloads:Set, vulns: Map(id -> v) }\nlet cont = '';\nlet pages = 0;\ndo {\n  const res = await k8s('GET', `/apis/aquasecurity.github.io/v1alpha1/vulnerabilityreports?limit=25${cont ? `&continue=${encodeURIComponent(cont)}` : ''}`);\n  pages += 1;\n  for (const r of (res && res.items) || []) {\n    const l = r.metadata.labels || {};\n    const wk = `${l['trivy-operator.resource.namespace']}|${l['trivy-operator.resource.name']}|${l['trivy-operator.container.name']}`;\n    if (!running.has(wk)) continue;\n    const rep = r.report || {};\n    if (!rep.summary || !rep.summary.criticalCount) continue;\n    const art = rep.artifact || {};\n    const image = `${(rep.registry && rep.registry.server) || ''}/${art.repository}:${art.tag || art.digest || ''}`.replace(/^\\//, '');\n    const entry = images[image] || (images[image] = { image, repo: `${(rep.registry && rep.registry.server) || ''}/${art.repository}`, workloads: new Set(), vulns: {} });\n    entry.workloads.add(`${l['trivy-operator.resource.namespace']}/${l['trivy-operator.container.name']}`);\n    for (const v of rep.vulnerabilities || []) {\n      if (v.severity !== 'CRITICAL' || !v.fixedVersion) continue;\n      entry.vulns[v.vulnerabilityID] = { id: v.vulnerabilityID, pkg: v.resource, installed: v.installedVersion, fixed: v.fixedVersion, title: String(v.title || '').slice(0, 90), score: v.score };\n    }\n  }\n  cont = (res && res.metadata && res.metadata.continue) || '';\n} while (cont && pages < 200);\nconst rows = Object.values(images)\n  .filter((e) => Object.keys(e.vulns).length && !state.accepted[e.repo])\n  .map((e) => {\n    const vulns = Object.values(e.vulns);\n    const fresh = vulns.filter((v) => !state.seen[`${e.repo}|${v.id}`]);\n    return { image: e.image, repo: e.repo, workloads: [...e.workloads], count: vulns.length, fresh: fresh.length, top: vulns.sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 4) };\n  })\n  .sort((a, b) => b.fresh - a.fresh || b.count - a.count);\nfor (const e of Object.values(images)) for (const id of Object.keys(e.vulns)) state.seen[`${e.repo}|${id}`] = state.seen[`${e.repo}|${id}`] || now;\nfor (const [k, t] of Object.entries(state.seen)) if (now - t > 180 * 86400000) delete state.seen[k];\nif (!rows.length) {\n  await notify('SECURITY', { title: 'Trivy weekly: no fixable Critical findings in running images', message: `${pages} report page(s) checked.`, priority: 1 });\n  return [{ json: { images: 0 } }];\n}\nconst schema = { type: 'object', properties: { digest: { type: 'string' } }, required: ['digest'] };\nconst system = 'You write a short weekly vulnerability digest for a home Kubernetes cluster. Input: running images with Critical CVEs that have a fixed version. In at most six plain-text sentences (no markdown), say which images to update first and why (new findings, internet-facing or security-sensitive workloads, remotely exploitable packages vs. build-time or CLI-only packages that are unlikely to be reachable). Be concrete: name images and packages.';\nlet digest;\ntry {\n  digest = (await llmJson(system, rows.slice(0, 15), schema, 600)).digest;\n} catch (error) {\n  digest = `Local model unavailable (${errText(error)}).`;\n}\nconst lines = rows.slice(0, 12).map((r) => `• ${r.image} (${r.workloads.slice(0, 2).join(', ')}): ${r.count} fixable critical${r.fresh ? `, ${r.fresh} new` : ''} - ${r.top.slice(0, 2).map((v) => `${v.id} ${v.pkg} ${v.installed}→${v.fixed}`).join('; ')}`);\nawait notify('SECURITY', {\n  title: `Trivy weekly: ${rows.length} running image(s) with fixable Critical CVEs (${rows.reduce((n, r) => n + r.fresh, 0)} new)`,\n  message: [digest, '', ...lines, rows.length > 12 ? `…and ${rows.length - 12} more` : ''].filter(Boolean).join('\\n').slice(0, 3500),\n  priority: rows.some((r) => r.fresh) ? 3 : 2,\n  actions: rows.slice(0, 3).map((r) => ({ action: 'http', label: `Accept ${r.repo.split('/').pop().slice(0, 18)} 30d`,\n    url: actionUrl('security/trivy', { a: 'trivy_accept', repo: r.repo }) })),\n});\nreturn [{ json: { images: rows.length, pages } }];\n"
+      }
+    },
+    {
+      "id": "ae4b34dd-14f2-5800-bd07-78af8d6ae69a",
+      "name": "Action link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        360
+      ],
+      "parameters": {
+        "httpMethod": [
+          "GET",
+          "POST"
+        ],
+        "path": "security/trivy",
+        "responseMode": "responseNode",
+        "options": {},
+        "multipleMethods": true
+      },
+      "webhookId": "433d4256-e4e7-53c1-be66-8120c9d1473f"
+    },
+    {
+      "id": "ed4197c1-5278-5876-aa97-1b768d2db8ae",
+      "name": "Confirmation page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  // Decisions go to the Actions room: anything with a signed action link\n  // (action 'http'; plain 'view' links don't count) and the result of acting\n  // on one (outcome: true). The title says which topic room it belongs to.\n  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.\n  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {\n    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };\n    room = 'ACTIONS';\n  }\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// GET on a button link (from Matrix): show what will happen and a button that\n// POSTs the same signed link. Nothing changes on GET, so link previews are safe.\nconst q = $json.query || {};\nconst describe = {\n  block: () => [`Block ${q.ip}?`, `Adds ${q.ip} to the UniFi block group for ${env('SEC_BLOCK_DAYS', '30')} days.`, 'Block'],\n  unblock: () => [`Unblock ${q.ip}?`, `Removes ${q.ip} from the UniFi block group.`, 'Unblock'],\n  ignore: () => [`Ignore ${q.ip}?`, `No alerts about ${q.ip} for ${env('SEC_IGNORE_DAYS', '7')} days.`, 'Ignore'],\n  retry: () => ['Retry in FileBot?', `Removes ${q.path} from the AMC exclude list so the next pass processes it again.`, 'Retry'],\n  write: () => ['Write clean audio?', `Writes the clean audio tracks for ${q.path}.`, 'Write clean audio'],\n  restart: () => [`Restart ${q.ns}/${q.name}?`, `Rolling restart of the ${q.kind} ${q.ns}/${q.name}.`, 'Restart'],\n  delete_pod: () => [`Restart ${q.name}?`, `Deletes pod ${q.ns}/${q.name}; its StatefulSet recreates it.`, 'Restart pod'],\n  restart_vpn: () => ['Restart every VPN backend?', 'Rolling restart of all vpn-proxy backends in media. Routes and the kill switch are not touched.', 'Restart VPN backends'],\n  flush_dns: () => ['Flush the DNS cache?', 'Clears the Technitium resolver cache so failed lookups are retried upstream.', 'Flush cache'],\n  falco_mute: () => ['Mute this Falco detection?', `No notifications for this rule/workload/executable for ${env('FALCO_MUTE_DAYS', '30')} days. Loki keeps the events; add a reviewed runtime-policy entry to classify it permanently.`, 'Mute'],\n  dev_block: () => [`Block ${q.n || q.mac}?`, `UniFi blocks client ${q.mac} from the network until you unblock it.`, 'Block device'],\n  dev_unblock: () => [`Unblock ${q.n || q.mac}?`, `UniFi lets client ${q.mac} connect again.`, 'Unblock'],\n  dns_block: () => [`Block ${q.d} in DNS?`, `Adds ${q.d} (and its subdomains) to the blocked zone on every Technitium pod.`, 'Block domain'],\n  dns_unblock: () => [`Unblock ${q.d}?`, `Removes ${q.d} from the blocked zone on every Technitium pod.`, 'Unblock'],\n  dns_ignore: () => [`Ignore ${q.d}?`, `No DNS alerts about ${q.d} for ${env('SEC_IGNORE_DAYS', '7')} days.`, 'Ignore'],\n  kube_ack: () => ['Yes, this was me', `No prompts for ${q.u} from ${q.ip} for ${env('KUBE_ACK_HOURS', '12')} hours. The audit log still records everything.`, 'It was me'],\n  kube_notme: () => ['Report as NOT you?', `Escalates the access by ${q.u} from ${q.ip} as an incident with containment steps.`, 'Not me'],\n  trivy_accept: () => [`Accept risk for ${q.repo}?`, `Leaves ${q.repo} out of the weekly Trivy digest for ${env('TRIVY_ACCEPT_DAYS', '30')} days.`, 'Accept 30 days'],\n  hs_expire: () => [`Expire tailnet node ${q.n || q.id}?`, 'The node is logged out of the tailnet and must authenticate again.', 'Expire node'],\n  ak_lock: () => [`Lock Authentik user ${q.u}?`, 'Deactivates the account: no new sign-ins until it is unlocked.', 'Lock user'],\n  ak_unlock: () => [`Unlock Authentik user ${q.u}?`, 'Reactivates the account.', 'Unlock'],\n};\nconst problem = verifySigned(q);\nif (problem || !describe[q.a]) {\n  const why = problem || 'unknown action';\n  return { json: { status: 403, message: why, html: page('Link not valid', `Rejected: ${why}.`) } };\n}\nconst [title, body, label] = describe[q.a]();\nconst query = Object.entries(q).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\nconst form = `<form method=\"post\" action=\"?${escHtml(query)}\"><button type=\"submit\">${escHtml(label)}</button></form>`;\nreturn { json: { status: 200, message: title, html: page(title, body, form) } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "notes": "GET only shows a confirm button; the action runs on POST.",
+      "notesInFlow": true
+    },
+    {
+      "id": "24a47513-acab-55a4-b51b-d7da88c49711",
+      "name": "Verify link and run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        460
+      ],
+      "parameters": {
+        "jsCode": "// ---- shared helpers (copied into each Code node that needs them) ----\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst env = (key, fallback = '') => {\n  const value = $env[key];\n  return value === undefined || value === null || value === '' ? fallback : String(value);\n};\nconst safeEqual = (a, b) => {\n  const x = Buffer.from(String(a || ''));\n  const y = Buffer.from(String(b || ''));\n  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);\n};\nconst bearerOk = (headers, token) =>\n  Boolean(token) && safeEqual((headers || {}).authorization, `Bearer ${token}`);\nconst canonical = (params) =>\n  Object.keys(params).filter((k) => k !== 'sig').sort().map((k) => `${k}=${params[k]}`).join('&');\nconst signParams = (params) =>\n  crypto.createHmac('sha256', env('ACTION_SIGNING_KEY')).update(canonical(params)).digest('hex');\n// Signed, expiring link for a phone notification button.\nconst actionUrl = (path, params) => {\n  const ttl = Number(env('ACTION_LINK_TTL_HOURS', '48')) * 3600;\n  const signed = { ...params, exp: String(Math.floor(Date.now() / 1000) + ttl) };\n  signed.sig = signParams(signed);\n  // URLSearchParams is not available in the Code node sandbox.\n  const query = Object.entries(signed).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');\n  return `${env('PUBLIC_BASE_URL')}/webhook/${path}?${query}`;\n};\nconst verifySigned = (query) => {\n  const q = { ...(query || {}) };\n  if (!env('ACTION_SIGNING_KEY')) return 'signing key not configured';\n  if (!q.sig || !safeEqual(q.sig, signParams(q))) return 'bad signature';\n  if (!(Number(q.exp) > Date.now() / 1000)) return 'link expired';\n  return null;\n};\nconst escHtml = (t) => String(t === undefined || t === null ? '' : t)\n  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n// Post to the Matrix room behind MATRIX_WEBHOOK_<ROOM> (hookshot generic\n// webhook). Buttons become links; \"http\" actions open a confirmation page\n// (GET) that performs the action only when its button is pressed (POST), so\n// link previews cannot trigger anything. Also posts to ntfy when\n// NOTIFY_NTFY=true and NTFY_TOPIC_<ROOM> is set.\nconst ROOM_LABEL = { SECURITY: '🛡️ Security', MEDIA: '🎬 Media', PROTECT: '🏠 Protect', SERVER: '🖥️ Server' };\nconst notify = async (room, message) => {\n  const actions = message.actions || [];\n  // Decisions go to the Actions room: anything with a signed action link\n  // (action 'http'; plain 'view' links don't count) and the result of acting\n  // on one (outcome: true). The title says which topic room it belongs to.\n  // Without MATRIX_WEBHOOK_ACTIONS everything stays in its topic room.\n  if ((message.outcome || actions.some((a) => a.action === 'http')) && env('MATRIX_WEBHOOK_ACTIONS') && room !== 'ACTIONS') {\n    message = { ...message, title: `${ROOM_LABEL[room] || room} · ${message.title}` };\n    room = 'ACTIONS';\n  }\n  const links = [...actions.map((a) => ({ label: a.label, url: a.url })),\n    ...(message.click ? [{ label: 'Dashboard', url: message.click }] : [])];\n  const url = env(`MATRIX_WEBHOOK_${room}`);\n  if (url) {\n    const text = [message.title, message.message, ...links.map((l) => `${l.label}: ${l.url}`)]\n      .filter(Boolean).join('\\n');\n    const html = [\n      `<b>${escHtml(message.title)}</b>`,\n      escHtml(message.message || '').replace(/\\n/g, '<br>'),\n      links.length ? links.map((l) => `<a href=\"${escHtml(l.url)}\">${escHtml(l.label)}</a>`).join(' &nbsp;·&nbsp; ') : '',\n    ].filter(Boolean).join('<br>');\n    await helpers.httpRequest({ method: 'POST', url, json: true, timeout: 15000, body: { text, html } });\n  }\n  const topic = env(`NTFY_TOPIC_${room}`);\n  if (env('NOTIFY_NTFY') === 'true' && topic) {\n    await helpers.httpRequest({\n      method: 'POST', url: env('NTFY_URL'), json: true, timeout: 15000,\n      body: { topic, ...message, message: message.message, actions: actions.map((a) => ({ method: 'POST', clear: true, ...a })) },\n    });\n  }\n  if (!url && !(env('NOTIFY_NTFY') === 'true' && topic)) throw new Error(`no notification target for ${room}`);\n};\n// HTML page for the phone/browser after a button link.\nconst page = (title, body, form) => `<!doctype html><html><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escHtml(title)}</title>\n<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;color:#222;background:#fafafa}\n@media(prefers-color-scheme:dark){body{color:#eee;background:#151515}}\nbutton{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:.5rem;background:#c62828;color:#fff}</style></head>\n<body><h2>${escHtml(title)}</h2><p>${escHtml(body)}</p>${form || ''}</body></html>`;\nconst lokiLog = async (job, line) => {\n  try {\n    await helpers.httpRequest({\n      method: 'POST', url: `${env('LOKI_URL')}/loki/api/v1/push`, json: true, timeout: 10000,\n      body: { streams: [{ stream: { job, source: 'n8n' }, values: [[`${Date.now()}000000`, line]] }] },\n    });\n  } catch (error) {\n    console.log(`Loki push failed: ${error.message}`);\n  }\n};\nconst errText = (error) => String((error && error.message) || error).slice(0, 300);\n// ---- end shared helpers ----\n// Signed link (POST): leave an image out of the weekly digest for 30 days.\nconst state = $getWorkflowStaticData('global');\nstate.accepted = state.accepted || {};\nconst q = $json.query || {};\nconst reply = (status, message) => ({ json: { status, message, html: page(status < 300 ? 'Done' : 'Not done', message) } });\nconst problem = verifySigned(q);\nif (problem) return reply(403, `Rejected: ${problem}`);\nif (q.a !== 'trivy_accept' || !q.repo) return reply(400, 'Rejected: unknown action');\nconst days = Number(env('TRIVY_ACCEPT_DAYS', '30'));\nstate.accepted[q.repo] = Date.now() + days * 86400000;\nawait lokiLog('n8n_security_actions', `action=trivy_accept repo=${q.repo} days=${days} via=link`);\nreturn reply(200, `${q.repo} is left out of the Trivy digest for ${days} days`);\n",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "08747f1b-b696-51be-8ba4-cf108fb9a0dd",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        520,
+        360
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": "={{ $json.status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Monday 09:00": {
+      "main": [
+        [
+          {
+            "node": "weekly Trivy digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action link": {
+      "main": [
+        [
+          {
+            "node": "Confirmation page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Verify link and run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmation page": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify link and run": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "description": "Monday 09:00: Critical CVEs with a fixed version in running images (new since last week called out) -> local-LLM prioritised digest with Accept 30d links."
+  }
+}
