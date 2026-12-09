@@ -5,7 +5,7 @@ RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends xvfb ffmpeg fonts-noto-color-emoji tini \
  && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir playwright==1.64.1 "certifi>=2026.10.18" \
+ && pip install --no-cache-dir playwright==1.65.3 "certifi>=2026.10.18" \
  && rm -rf /root/.cache
 # /root/.cache held a stale virtualenv wheel cache from the base image (old pip vendoring a
 # vulnerable certifi); nothing at runtime uses it.
