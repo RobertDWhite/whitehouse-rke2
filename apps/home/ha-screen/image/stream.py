@@ -30,7 +30,7 @@ HEADER_PX = int(os.environ.get("HEADER_PX", "56"))
 FPS = os.environ.get("FPS", "8")
 BITRATE = os.environ.get("BITRATE", "1500k")
 HLS_DIR = os.environ.get("HLS_DIR", "/hls")
-RELOAD_HOURS = float(os.environ.get("RELOAD_HOURS", "6"))
+RELOAD_HOURS = float(os.environ.get("RELOAD_HOURS", "2"))
 # Views to cycle through as "path:seconds,...", e.g. "/ha-screen/main:25,/ha-screen/cams:10".
 # Empty: stay on DASHBOARD_PATH.
 ROTATION = [(p.rsplit(":", 1)[0], float(p.rsplit(":", 1)[1]))
@@ -136,13 +136,20 @@ def main():
             "--force-device-scale-factor=1", "--disable-dev-shm-usage", "--autoplay-policy=no-user-gesture-required"])
         ctx = browser.new_context(no_viewport=True, color_scheme="dark")
         ctx.add_init_script(init)
-        page = ctx.new_page()
-        # --kiosk alone still leaves the toolbar under Playwright; force real fullscreen.
-        cdp = ctx.new_cdp_session(page)
-        window = cdp.send("Browser.getWindowForTarget")["windowId"]
-        cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "fullscreen"}})
-        page.goto(HA_URL + DASHBOARD_PATH, wait_until="domcontentloaded", timeout=60000)
-        print(f"opened {DASHBOARD_PATH}", flush=True)
+        crashed = []
+
+        def open_page():
+            pg = ctx.new_page()
+            pg.on("crash", lambda _: crashed.append(time.time()))
+            # --kiosk alone still leaves the toolbar under Playwright; force real fullscreen.
+            cdp = ctx.new_cdp_session(pg)
+            window = cdp.send("Browser.getWindowForTarget")["windowId"]
+            cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "fullscreen"}})
+            pg.goto(HA_URL + DASHBOARD_PATH, wait_until="domcontentloaded", timeout=60000)
+            print(f"opened {DASHBOARD_PATH}", flush=True)
+            return pg
+
+        page = open_page()
         ffmpeg = start_ffmpeg()
         last_reload = time.time()
         step, next_switch = 0, 0.0
@@ -151,6 +158,20 @@ def main():
         while True:
             time.sleep(0.5)
             now = time.time()
+            # A crashed renderer leaves Chrome's "Aw, Snap!" page on screen and every call on the
+            # page fails, so replace the tab (the browser and ffmpeg keep running).
+            if crashed:
+                print("page crashed, opening a new one", flush=True)
+                crashed.clear()
+                try:
+                    page.close()
+                except Exception:
+                    pass
+                page = open_page()
+                last_reload = now
+                zooms.clear()
+                next_switch = 0.0
+                continue
             if ROTATION and now >= next_switch:
                 path, secs = ROTATION[step % len(ROTATION)]
                 try:
