@@ -13,13 +13,27 @@ spec:
       labels:
         app: immich-microservices
     spec:
+      # Hardware video transcoding (system config ffmpeg.accel=nvenc) needs a
+      # GPU, and node-50's RTX 5090 is the only amd64 one. On node-14 every
+      # transcode failed NVENC twice ("Device creation failed: -1") before a
+      # software fallback. The uploads/photos volumes are Longhorn RWX (NFS
+      # from share-managers on other nodes), so nothing is stored on node-50;
+      # the GPU limit below is also the storage-on-node-50 exception.
+      # Keep videoConversion concurrency low (system config): Riffado's
+      # nemotron needs ~24 GiB of the 32 GiB free or transcripts stall.
+      runtimeClassName: nvidia
       nodeSelector:
-        kubernetes.io/hostname: rke2-node-14
+        kubernetes.io/hostname: rke2-node-50
       tolerations:
-        - key: kube-vip
+        # node-50 is transient (sometimes powered off). Jobs wait in Redis
+        # until it returns; uploads keep working through the API pods.
+        - key: node.kubernetes.io/not-ready
+          effect: NoExecute
+          operator: Exists
+        - key: dedicated
+          value: gpu
+          effect: PreferNoSchedule
           operator: Equal
-          value: disabled
-          effect: NoSchedule
       securityContext:
         runAsUser: 1000
         runAsGroup: 1000
@@ -61,14 +75,18 @@ spec:
 
             - name: IMMICH_WORKERS_INCLUDE
               value: "microservices"
-          # node-14 is a control-plane node. CUDA init fails in this pod, so ffmpeg
-          # transcodes on the CPU; uncapped it took 21+ cores and starved
-          # kube-apiserver/etcd (load ~150, apiserver restart loop, 2026-10-17).
+            # The nvidia runtime injects only compute+utility libs by default;
+            # NVENC/NVDEC need the video capability.
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: "compute,video,utility"
+          # CPU cap kept: thumbnails and metadata extraction still run on the
+          # CPU and are bursty; node-50 also hosts the other GPU apps.
           resources:
             requests:
               cpu: 500m
             limits:
               cpu: "8"
+              nvidia.com/gpu: 1
           volumeMounts:
             - name: upload
               mountPath: /usr/src/app/upload
