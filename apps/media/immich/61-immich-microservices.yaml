@@ -13,25 +13,18 @@ spec:
       labels:
         app: immich-microservices
     spec:
-      # Hardware video transcoding (system config ffmpeg.accel=nvenc) needs a
-      # GPU, and node-50's RTX 5090 is the only amd64 one. On node-14 every
-      # transcode failed NVENC twice ("Device creation failed: -1") before a
-      # software fallback. The uploads/photos volumes are Longhorn RWX (NFS
-      # from share-managers on other nodes), so nothing is stored on node-50;
-      # the GPU limit below is also the storage-on-node-50 exception.
-      # Keep videoConversion concurrency low (system config): Riffado's
-      # nemotron needs ~24 GiB of the 32 GiB free or transcripts stall.
+      # Hardware video transcoding (system config ffmpeg.accel=nvenc) runs on
+      # node-10's GB10: the arm64 immich-server image's jellyfin-ffmpeg has
+      # working hevc/h264_nvenc and CUDA decode there (tested 2026-12-11).
+      # node-14 has no GPU (every transcode failed NVENC twice), and node-50
+      # is transient, holds no storage, and gave ~1% EREMOTEIO on readdir of
+      # the upload RWX mount. Volumes are Longhorn RWX (NFS from share-managers).
       runtimeClassName: nvidia
       nodeSelector:
-        kubernetes.io/hostname: rke2-node-50
+        kubernetes.io/hostname: rke2-node-10
       tolerations:
-        # node-50 is transient (sometimes powered off). Jobs wait in Redis
-        # until it returns; uploads keep working through the API pods.
-        - key: node.kubernetes.io/not-ready
-          effect: NoExecute
-          operator: Exists
         - key: dedicated
-          value: gpu
+          value: llm
           effect: PreferNoSchedule
           operator: Equal
       securityContext:
@@ -79,13 +72,16 @@ spec:
             # NVENC/NVDEC need the video capability.
             - name: NVIDIA_DRIVER_CAPABILITIES
               value: "compute,video,utility"
-          # CPU cap kept: thumbnails and metadata extraction still run on the
-          # CPU and are bursty; node-50 also hosts the other GPU apps.
+          # node-10's RAM is unified with the GPU and qwen-flash's mem-watchdog
+          # kills vLLM when host MemAvailable < 4 GiB, so memory is capped.
+          # Idle use is ~4 GiB; thumbnails/metadata bursts stay on the CPU.
           resources:
             requests:
               cpu: 500m
+              memory: 4Gi
             limits:
               cpu: "8"
+              memory: 12Gi
               nvidia.com/gpu: 1
           volumeMounts:
             - name: upload
