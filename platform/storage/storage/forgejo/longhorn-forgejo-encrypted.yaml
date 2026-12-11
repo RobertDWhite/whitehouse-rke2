@@ -1,0 +1,27 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-forgejo-encrypted
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+provisioner: driver.longhorn.io
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+volumeBindingMode: Immediate
+parameters:
+  encrypted: "true"
+  dataEngine: v1
+  fsType: ext4
+  numberOfReplicas: "3"
+  staleReplicaTimeout: "30"
+  dataLocality: disabled
+  disableRevisionCounter: "true"
+  unmapMarkSnapChainRemoved: ignored
+  csi.storage.k8s.io/provisioner-secret-name: forgejo-volume-key
+  csi.storage.k8s.io/provisioner-secret-namespace: forgejo
+  csi.storage.k8s.io/node-stage-secret-name: forgejo-volume-key
+  csi.storage.k8s.io/node-stage-secret-namespace: forgejo
+  csi.storage.k8s.io/node-publish-secret-name: forgejo-volume-key
+  csi.storage.k8s.io/node-publish-secret-namespace: forgejo
+  csi.storage.k8s.io/node-expand-secret-name: forgejo-volume-key
+  csi.storage.k8s.io/node-expand-secret-namespace: forgejo

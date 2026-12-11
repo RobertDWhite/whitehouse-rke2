@@ -4,6 +4,8 @@ Internal-only Git forge at https://git.internal.white.fm (rootless image,
 SQLite, config at `/var/lib/gitea/custom/conf/app.ini` on the data PVC,
 generated from the `FORGEJO__section__KEY` env vars in `30-deployment.yaml`).
 
+See [Encryption rollout](encryption.md) for storage migration and recovery.
+
 ## Sign-in
 
 - **Authentik (OIDC)** - "Sign in with authentik" on `/user/login`.
