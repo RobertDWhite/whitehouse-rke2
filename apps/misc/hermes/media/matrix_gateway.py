@@ -14,27 +14,26 @@ OPERATOR = "@robert:white.fm"
 SAFE_COMMANDS = frozenset({"/help", "/new", "/reset", "/stop"})
 
 
-def patch_mcp_tool_errors(module):
+def patch_mcp_tool_errors(policy, handlers):
     """A completed MCP response proves connectivity, even when the tool fails.
 
-    Patch the pinned upstream handler before tool registration. Refuse to start
-    if its implementation changes rather than silently losing this protection.
+    Upstream counts a tool-level error result toward the server's circuit
+    breaker, so a few bad arguments pause every media tool. Patch the pinned
+    upstream outcome recorder before tool registration. Refuse to start if its
+    implementation changes rather than silently losing this protection.
     Transport exception handling and reconnect logic remain upstream-owned.
     """
-    original = '''            # Check if the MCP tool itself returned an error
-            try:
-                parsed = json.loads(result)
-                if "error" in parsed:
-                    _bump_server_error(server_name)
-                else:
-                    _reset_server_error(server_name)  # success — reset
-            except (json.JSONDecodeError, TypeError):
-                _reset_server_error(server_name)  # non-JSON = success'''
-    source = inspect.getsource(module._make_tool_handler)
-    if source.count(original) != 1:
+    original = '''    if _result_is_error(result):
+        _models._bump_server_error(server_name, application=True)
+    else:
+        _models._reset_server_error(server_name)
+    return result'''
+    source = inspect.getsource(policy._record_call_outcome)
+    if source.count(original) != 1 or handlers._record_call_outcome is not policy._record_call_outcome:
         raise RuntimeError("Incompatible MCP handler; refusing to start")
-    source = source.replace(original, "            _reset_server_error(server_name)  # completed RPC, including tool errors")
-    exec(compile(source, "<media-mcp-handler-fix>", "exec"), module.__dict__)
+    source = source.replace(original, "    _models._reset_server_error(server_name)  # completed RPC, including tool errors\n    return result")
+    exec(compile(source, "<media-mcp-outcome-fix>", "exec"), policy.__dict__)
+    handlers._record_call_outcome = policy._record_call_outcome
 
 
 def pin_intake(adapter, room):
@@ -99,8 +98,8 @@ def main():
         raise RuntimeError("The media gateway must have exactly one operator")
     verify_room(room)
 
-    from tools import mcp_tool
-    patch_mcp_tool_errors(mcp_tool)
+    from tools.mcp import handlers as mcp_handlers, policy as mcp_policy
+    patch_mcp_tool_errors(mcp_policy, mcp_handlers)
     from gateway.platform_registry import platform_registry
     from hermes_cli.plugins import discover_plugins
     from hermes_cli.main import main as hermes_main
