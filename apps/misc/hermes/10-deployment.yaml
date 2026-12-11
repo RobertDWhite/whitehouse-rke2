@@ -43,7 +43,7 @@ spec:
       # the hermes-data PVC (Velero-backed).
       containers:
         - name: gateway
-          image: registry.internal.white.fm/hermes-agent
+          image: docker.io/nousresearch/hermes-agent
           imagePullPolicy: IfNotPresent
           args: ["gateway", "run"]
           env:
@@ -73,8 +73,8 @@ spec:
               value: https://matrix.white.fm
             - name: MATRIX_USER_ID
               value: "@hermes:white.fm"
-            - name: MATRIX_ENCRYPTION
-              value: "true"
+            - name: MATRIX_E2EE_MODE
+              value: required
             - name: MATRIX_HOME_ROOM
               value: "!AJjNfrvHsszhSMMsjY:white.fm"
             - name: MATRIX_REQUIRE_MENTION
@@ -146,9 +146,14 @@ spec:
             - name: nas-downloads
               mountPath: /nas/downloads
         - name: dashboard
-          image: registry.internal.white.fm/hermes-agent
+          image: docker.io/nousresearch/hermes-agent
           imagePullPolicy: IfNotPresent
-          args: ["dashboard", "--host", "0.0.0.0", "--no-open", "--insecure"]
+          # Since v1.0 a non-loopback dashboard always requires an auth provider
+          # (--insecure is a no-op). Basic auth comes from hermes-dashboard-auth.
+          args: ["dashboard", "--host", "0.0.0.0", "--no-open"]
+          envFrom:
+            - secretRef:
+                name: hermes-dashboard-auth
           env:
             - name: HERMES_HOME
               value: /opt/data
