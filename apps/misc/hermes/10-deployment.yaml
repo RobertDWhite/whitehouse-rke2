@@ -102,6 +102,17 @@ spec:
               value: "8645"
             - name: BLUEBUBBLES_WEBHOOK_PATH
               value: /bluebubbles-webhook
+            # OpenAI-compatible + session/jobs REST API used by the Hermes iOS app
+            # (RobertDWhite/hermes-ios). Bearer auth with API_SERVER_KEY from
+            # hermes-api-server; exposed only on hermes-api.internal.white.fm.
+            - name: API_SERVER_ENABLED
+              value: "true"
+            - name: API_SERVER_HOST
+              value: "0.0.0.0"
+            - name: API_SERVER_PORT
+              value: "8642"
+            - name: API_SERVER_MODEL_NAME
+              value: hermes
           envFrom:
             - secretRef:
                 name: hermes-api-keys
@@ -115,9 +126,13 @@ spec:
             - secretRef:
                 name: codex-token
                 optional: true
+            - secretRef:
+                name: hermes-api-server
           ports:
             - name: bluebubbles
               containerPort: 8645
+            - name: api
+              containerPort: 8642
           livenessProbe:
             exec:
               command: ["pgrep", "-f", "gateway run"]
@@ -197,3 +212,6 @@ spec:
     - name: dashboard
       port: 9119
       targetPort: 9119
+    - name: api
+      port: 8642
+      targetPort: 8642
