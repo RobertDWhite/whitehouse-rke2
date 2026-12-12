@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: immich-icloud-sync
+  namespace: immich
+spec:
+  replicas: 1
+  # RWO data volume: never two pods (two daemons on one state also refuse to run).
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: immich-icloud-sync
+  template:
+    metadata:
+      labels:
+        app: immich-icloud-sync
+    spec:
+      # One-way iCloud Photos -> Immich (github.com/defts/immich-icloud-sync).
+      # Config + per-user Immich API keys: 71-secret-immich-icloud-sync.sops.yaml.
+      # Sign in (password + 2FA, once per account, again every few weeks):
+      #   kubectl -n immich exec -it deploy/immich-icloud-sync -- immich-icloud-sync auth robert
+      # SETUP MODE: the container idles so `auth` and `reconcile --adopt` run
+      # before any pass; switch `command` back to the daemon afterwards.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  # node-50 is transient and holds no storage.
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-50]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: immich-icloud-sync
+          image: ghcr.io/defts/immich-icloud-sync:0.2.0@sha256:e32d37fe2e3f9f7208bd4292b2acf6e9b5a2daffbcd724e74e0319e891aac549
+          command: ["sleep", "infinity"]
+          env:
+            - name: TZ
+              value: America/New_York   # schedule.full_scan is local time
+            - name: IMMICH_ICLOUD_SYNC_CONFIG
+              value: /config/config.toml
+          # A full read (first pass, weekly, reconcile) needs ~1.2 GB per 45k photos.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 8Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /config/config.toml
+              subPath: config.toml
+              readOnly: true
+            - name: config
+              mountPath: /secrets
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: immich-icloud-sync-data
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          secret:
+            secretName: immich-icloud-sync
+            defaultMode: 0440
