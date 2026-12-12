@@ -1,0 +1,105 @@
+# Keeps general workloads off rke2-node-10 (DGX Spark GB10).
+#
+# node-10 shares one 128 GB memory pool between the CPU and the GPU. vLLM
+# (qwen-flash) takes most of it, and the kubelet can't see GPU allocations,
+# so neither scheduling nor eviction protects the node. When ordinary pods
+# drift onto it the host runs out of memory and hangs. On 2026-12-12 ~30 app
+# pods landed there around 15:50 UTC; node-10 hung at 17:35 and every Longhorn
+# replica on it went with it (83 volumes faulted).
+#
+# The node's taint is dedicated=llm:PreferNoSchedule, not NoSchedule, because
+# Longhorn's CSI plugin and engine-image DaemonSets don't tolerate a hard taint
+# yet (the taint-toleration setting only reaches them when every volume is
+# detached). PreferNoSchedule is only a scoring hint, so this native policy
+# enforces the reservation instead: any pod created without a `dedicated`
+# toleration gets a required `kubernetes.io/hostname NotIn [rke2-node-10]`,
+# ANDed into each of its existing nodeSelectorTerms.
+#
+# Opt in to node-10 by adding a toleration with key `dedicated` (any effect),
+# as qwen-flash, opencode, sdr-research and immich-microservices do.
+# DaemonSet pods, pods with spec.nodeName, and the kube-system and
+# longhorn-system namespaces are left alone (Longhorn instance-managers are
+# bare pods and must keep running there).
+#
+# CREATE only: pods already running on node-10 stay until they're recreated.
+# failurePolicy Ignore: an evaluation error never blocks a pod.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: keep-general-pods-off-node-10
+spec:
+  failurePolicy: Ignore
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: not-daemonset
+      expression: >-
+        !(has(object.metadata.ownerReferences) &&
+          object.metadata.ownerReferences.exists(r, r.kind == 'DaemonSet'))
+    - name: not-prebound
+      expression: '!(has(object.spec.nodeName) && object.spec.nodeName != "")'
+    - name: no-dedicated-toleration
+      expression: >-
+        !(has(object.spec.tolerations) &&
+          object.spec.tolerations.exists(t,
+            (has(t.key) && t.key == 'dedicated') ||
+            (!has(t.key) && has(t.operator) && t.operator == 'Exists')))
+  variables:
+    # dyn(): CEL map literals otherwise need one value type per map.
+    - name: expr
+      expression: >-
+        {"key": dyn("kubernetes.io/hostname"), "operator": dyn("NotIn"), "values": dyn(["rke2-node-10"])}
+    - name: required
+      expression: '{"nodeSelectorTerms": [{"matchExpressions": [variables.expr]}]}'
+    - name: nodeAffinity
+      expression: '{"requiredDuringSchedulingIgnoredDuringExecution": variables.required}'
+    - name: hasAffinity
+      expression: has(object.spec.affinity)
+    - name: hasNodeAffinity
+      expression: has(object.spec.affinity) && has(object.spec.affinity.nodeAffinity)
+    - name: hasRequired
+      expression: >-
+        has(object.spec.affinity) && has(object.spec.affinity.nodeAffinity) &&
+        has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution) &&
+        has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms) &&
+        size(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms) > 0
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !variables.hasAffinity
+          ? [JSONPatch{op: "add", path: "/spec/affinity",
+              value: {"nodeAffinity": variables.nodeAffinity}}]
+          : !variables.hasNodeAffinity
+          ? [JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity", value: variables.nodeAffinity}]
+          : !variables.hasRequired
+          ? [JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution",
+              value: variables.required}]
+          : object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+              .map(t, object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms.indexOf(t))
+              .map(i,
+                has(object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[i].matchExpressions)
+                ? JSONPatch{op: "add",
+                    path: "/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution/nodeSelectorTerms/" + string(i) + "/matchExpressions/-",
+                    value: variables.expr}
+                : JSONPatch{op: "add",
+                    path: "/spec/affinity/nodeAffinity/requiredDuringSchedulingIgnoredDuringExecution/nodeSelectorTerms/" + string(i) + "/matchExpressions",
+                    value: [variables.expr]})
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: keep-general-pods-off-node-10
+spec:
+  policyName: keep-general-pods-off-node-10
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, longhorn-system]
