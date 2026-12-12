@@ -41,6 +41,43 @@ spec:
       # Claude fallback. Claude is now authed via `hermes auth add anthropic --type
       # oauth`, which stores a self-refreshing credential in /opt/data/auth.json on
       # the hermes-data PVC (Velero-backed).
+      initContainers:
+        # Keep the API key in git authoritative. Hermes loads /opt/data/.env with
+        # override=True, and when .env has no API_SERVER_KEY it writes a freshly
+        # generated one there, which then shadows the SOPS key below and 401s
+        # the iOS app. Pin the .env line to the SOPS value on every start.
+        # The temp file lives in this container's /tmp and goes away with it.
+        - name: sync-api-key
+          image: docker.io/nousresearch/hermes-agent
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              f=/opt/data/.env
+              umask 077
+              [ -f "$f" ] || : > "$f"
+              grep -v '^API_SERVER_KEY=' "$f" > /tmp/env.new || true
+              printf 'API_SERVER_KEY=%s\n' "$API_SERVER_KEY" >> /tmp/env.new
+              cat /tmp/env.new > "$f"
+          envFrom:
+            - secretRef:
+                name: hermes-api-server
+          securityContext:
+            runAsUser: 10000
+            runAsGroup: 10000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: data
+              mountPath: /opt/data
       containers:
         - name: gateway
           image: docker.io/nousresearch/hermes-agent
