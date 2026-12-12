@@ -111,15 +111,20 @@ spec:
             - {name: VLLM_MAX_AUDIO_CLIP_FILESIZE_MB, value: "180"}
             - {name: VLLM_USE_V2_MODEL_RUNNER, value: "0"}
             - {name: VLLM_DISABLED_KERNELS, value: FlashInferFP8ScaledMMLinearKernel}
+            # adapter.py waits for this much free (nvidia-smi) before starting
+            # vLLM: 72% of the card plus ~0.5 GiB for vLLM's own CUDA context.
+            - {name: VRAM_NEEDED_GIB, value: "23.2"}
             # The card's flags are for a 96 GB RTX PRO 6000. On the 32 GB 5090:
-            # 76% of the card (the rest is speaches and other GPU pods, ~6 GiB),
+            # 72% of the card, 22.6 GiB (the rest is speaches, immich-ml,
+            # humanizer-detector and comfyui: ~7.7 GiB on 2026-12-11, which left
+            # 23.3 GiB free and failed vLLM's startup check at 76%),
             # and no MTP speculative decoding: its draft step allocates a
             # FlashInfer workspace outside vLLM's budget on the first request and
             # ran the card out of memory.
             - name: VLLM_EXTRA_ARGS
               value: >-
                 ["--trust-remote-code", "--dtype", "bfloat16", "--kv-cache-dtype", "fp8",
-                "--gpu-memory-utilization", "0.76",
+                "--gpu-memory-utilization", "0.72",
                 "--max-model-len", "65536", "--max-num-batched-tokens", "4096", "--max-num-seqs", "2",
                 "--enable-chunked-prefill", "--no-enable-prefix-caching",
                 "--use-replayssm", "--mamba-backend", "flashinfer", "--mamba-cache-mode", "none",
