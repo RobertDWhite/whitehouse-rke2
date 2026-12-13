@@ -2,7 +2,7 @@
 
 Public, read-only showcase of the Tally web dashboard at https://tally-demo.white.fm.
 
-- Same image as `apps/home/tally`, run with `TALLY_DEMO=1` (code: `backend/internal/api/demo.go`
+- Dedicated `tally-demo` image from the `demo-mode` branch, run with `TALLY_DEMO=1` (code: `backend/internal/api/demo.go`
   in RobertDWhite/tally). Every visitor is the owner of a made-up household; every write
   returns 403; there is no sign-in.
 - **No real data.** The server wipes and re-seeds Postgres with generated data at start-up
@@ -16,4 +16,6 @@ Public, read-only showcase of the Tally web dashboard at https://tally-demo.whit
   push or quote traffic: quote charts are synthesized from the seeded prices.
 - Public route: `50-httproute-public.yaml` + the cloudflared ingress entry. The host is a
   single label because Cloudflare Universal SSL doesn't cover `demo.tally.white.fm`.
-- Bump the image with prod (`newTag` + `digest` in `kustomization.yaml`).
+- To update, merge Tally `main` into `demo-mode`, verify the seeded data and write denial,
+  then build the demo backend and pin its tag and digest in `kustomization.yaml`.
+  Do not substitute the private backend image: it lacks the demo startup path.
