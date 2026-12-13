@@ -1,6 +1,6 @@
 # Renders a Home Assistant dashboard in Chromium on a virtual display and publishes it as a
 # live HLS stream (for TVs/streaming sticks that can play video but cannot open a web page).
-FROM mcr.microsoft.com/playwright/python:v1.65.3-noble@sha256:480ed4660a817474a498c4d4f8cd58871a6d4354e57aa048d8ed53c3f2cc17f6
+FROM mcr.microsoft.com/playwright/python:v1.66.0-noble@sha256:3bf4f79ee1a783259b966e0b6f5ec2275c50090afdcb08b12bb4cc03d53396d0
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends xvfb ffmpeg fonts-noto-color-emoji tini \
