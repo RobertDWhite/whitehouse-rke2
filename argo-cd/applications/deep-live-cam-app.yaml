@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: deep-live-cam
+  namespace: argocd
+spec:
+  project: apps
+  source:
+    repoURL: git@github.com:RobertDWhite/whitehouse-rke2.git
+    targetRevision: main
+    path: apps/ai/deep-live-cam
+    kustomize: {}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: deep-live-cam
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # deep-live-cam is scaled up by hand when wanted; keep Argo off its replicas.
+      - RespectIgnoreDifferences=true
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: deep-live-cam
+      namespace: deep-live-cam
+      jsonPointers:
+        - /spec/replicas
