@@ -1,0 +1,84 @@
+# Power tuning for rke2-node-50 (Ryzen 16-core + RTX 5090).
+#
+# - CPU: amd-pstate-epp in active mode only offers `performance` and
+#   `powersave`. `performance` pins EPP to "performance" and keeps cores
+#   clocked up while the box averages ~20-60% CPU. `powersave` +
+#   EPP `balance_performance` still boosts on demand but idles properly.
+# - GPU: cap the 5090 at 450 W (default/max 600 W, min 400 W). Costs a few
+#   percent of peak throughput and trims the load spikes that pushed the
+#   rack UPS (Eaton 9PX, 1800 W) into overload/bypass. Persistence mode keeps
+#   the limit from resetting when the driver would otherwise unload.
+#
+# Both settings are runtime-only on the host, so the pod re-applies them on
+# start and every 10 minutes (self-heals after reboots or manual changes).
+# To revert: delete this DaemonSet, then on the node run
+#   nvidia-smi -pl 600
+#   echo performance | tee /sys/devices/system/cpu/cpufreq/policy*/scaling_governor
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node50-power
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: node50-power
+  template:
+    metadata:
+      labels:
+        app: node50-power
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: rke2-node-50
+      tolerations:
+        - operator: Exists
+      # nvidia runtime injects nvidia-smi + driver libs without consuming a
+      # nvidia.com/gpu slice (same approach as the device plugin).
+      runtimeClassName: nvidia
+      priorityClassName: system-node-critical
+      containers:
+        - name: tune
+          # Reuses the pinned device-plugin image: it ships a busybox shell
+          # and gets nvidia-smi injected by the nvidia runtime.
+          image: nvcr.io/nvidia/k8s-device-plugin:v0.20.2
+          command:
+            - sh
+            - -c
+            - |
+              set -u
+              GOV=powersave
+              EPP=balance_performance
+              PL=450
+              apply() {
+                for p in /sys/devices/system/cpu/cpufreq/policy*; do
+                  if [ "$(cat "$p/scaling_governor")" != "$GOV" ]; then
+                    echo "$GOV" > "$p/scaling_governor" && echo "$p governor -> $GOV"
+                  fi
+                  if [ -w "$p/energy_performance_preference" ] && \
+                     [ "$(cat "$p/energy_performance_preference")" != "$EPP" ]; then
+                    echo "$EPP" > "$p/energy_performance_preference" && echo "$p epp -> $EPP"
+                  fi
+                done
+                nvidia-smi -pm 1 >/dev/null
+                cur=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | cut -d. -f1)
+                if [ "$cur" != "$PL" ]; then
+                  nvidia-smi -pl "$PL" && echo "gpu power limit $cur -> $PL W"
+                fi
+              }
+              while true; do
+                apply || echo "apply failed; retrying in 10m"
+                sleep 600
+              done
+          env:
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: all
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: utility
+          securityContext:
+            privileged: true
+          resources:
+            requests:
+              cpu: 1m
+              memory: 8Mi
+            limits:
+              memory: 64Mi
