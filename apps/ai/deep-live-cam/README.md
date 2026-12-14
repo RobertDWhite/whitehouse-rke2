@@ -33,16 +33,33 @@ kubectl -n deep-live-cam scale deployment/deep-live-cam --replicas=0   # stop
 
 ## Models
 
-On first use the app downloads `inswapper_128_fp16.onnx`, `gfpgan-1024.onnx` and the
-insightface `buffalo_l` pack from Hugging Face through `vpn-proxy` into the
-`deep-live-cam-data` volume (local-path on node-50, not backed up). `/app/models` is a
-symlink to `/data/models`.
+The pod has no internet access, so every model is pre-seeded on the
+`deep-live-cam-data` volume (local-path on node-50, not backed up):
+
+- `/data/models`: `inswapper_128_fp16.onnx`, `gfpgan-1024.onnx`, `GPEN-BFR-256.onnx`,
+  `GPEN-BFR-512.onnx` (`/app/models` is a symlink here)
+- `/data/home/.insightface/models/buffalo_l/` (face detection/recognition pack)
+
+If the volume is lost or a new upstream version wants another model, temporarily
+re-add an egress rule (DNS + `vpn-proxy.media`, plus the media-side and `-l5d`
+sibling policies; see git history before the egress block) and run, in the pod:
+
+```sh
+cd /app && HOME=/data/home HTTPS_PROXY=http://vpn-proxy.media.svc.cluster.local:8888 \
+  /opt/venv/bin/python -c "from modules.model_downloader import ensure_model, ensure_insightface_pack as p; p('buffalo_l'); [ensure_model(m) for m in ['inswapper_128_fp16.onnx','gfpgan-1024.onnx','GPEN-BFR-256.onnx','GPEN-BFR-512.onnx']]"
+```
+
+`HOME=/data/home` matters: without it the insightface pack lands on the container's
+ephemeral filesystem.
 
 ## Egress
 
-Default-deny; only cluster DNS and `vpn-proxy.media` (8888/1080). The media namespace
-admits it via `apps/media/media/22b-netpol-deep-live-cam-to-vpn.yaml`; the Linkerd
-siblings are in `platform/networking/linkerd-mesh/netpol/`.
+Blocked. `default-deny` has no egress allowance. The only egress left is the Linkerd
+sibling `default-deny-l5d` (`platform/networking/linkerd-mesh/netpol/`), which allows
+kube-dns and the linkerd control plane for the mesh proxy. NetworkPolicy can't
+scope that to the proxy container, so the app container can still make DNS lookups,
+but it can't open a connection anywhere. Ingress is only the gateway and the Authentik
+outpost on 8080.
 
 ## Authentik SSO
 
