@@ -16,6 +16,13 @@ labels:
       app.kubernetes.io/part-of: deep-live-cam
     includeSelectors: false
 
+# nginx.conf overrides the copy baked into the image (images/deep-live-cam/nginx.conf;
+# keep the two in sync). Hash suffix rolls the pod when it changes.
+configMapGenerator:
+  - name: deep-live-cam-nginx
+    files:
+      - nginx.conf
+
 images:
   - name: registry.internal.white.fm/deep-live-cam
     newTag: "20261213-813910c@sha256:c6489be576d15a6f6cddfc804b6f84d5ec0bfe5588454d213be6a69351b90834"
