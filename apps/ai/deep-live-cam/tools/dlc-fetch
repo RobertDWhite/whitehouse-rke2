@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Pull research inputs into /data/input without internet access.
+
+  dlc-fetch immich albums                    list albums
+  dlc-fetch immich album  "<name>" [--limit N]   download an album's originals
+  dlc-fetch immich people                    list named people
+  dlc-fetch immich person "<name>" [--limit N]   download photos of a person
+  dlc-fetch ha cameras                       list Home Assistant cameras
+  dlc-fetch ha snap camera.<entity>          save a camera snapshot
+
+Credentials come from the optional Secret deep-live-cam-integrations
+(IMMICH_API_KEY, HA_TOKEN); see the app README. Family VHS tapes need no
+fetching: they are mounted read-only at /data/family/vhs.
+"""
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+INPUT = os.environ.get("DLC_INPUT_DIR", "/data/input")
+IMMICH = os.environ.get("IMMICH_URL", "http://immich-server.immich.svc.cluster.local:2283").rstrip("/")
+HA = os.environ.get("HA_URL", "http://10.100.1.30:8123").rstrip("/")
+
+
+def die(msg):
+    print(f"dlc-fetch: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def slug(text):
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_") or "unnamed"
+
+
+def request(url, headers, data=None):
+    body = json.dumps(data).encode() if data is not None else None
+    hdrs = dict(headers)
+    if body is not None:
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=hdrs, method="POST" if body else "GET")
+    try:
+        return urllib.request.urlopen(req, timeout=120)
+    except urllib.error.HTTPError as e:
+        die(f"{e.code} from {url.split('?')[0]}: {e.read()[:200].decode(errors='replace')}")
+    except urllib.error.URLError as e:
+        die(f"cannot reach {url.split('/api')[0]}: {e.reason}")
+
+
+def get_json(url, headers, data=None):
+    with request(url, headers, data) as r:
+        return json.load(r)
+
+
+def save(url, headers, path):
+    if os.path.exists(path):
+        return False
+    tmp = path + ".part"
+    with request(url, headers) as r, open(tmp, "wb") as f:
+        while chunk := r.read(1 << 20):
+            f.write(chunk)
+    os.replace(tmp, path)
+    return True
+
+
+# --- Immich -----------------------------------------------------------------
+def immich_headers():
+    key = os.environ.get("IMMICH_API_KEY")
+    if not key:
+        die("IMMICH_API_KEY is not set (create the deep-live-cam-integrations Secret)")
+    return {"x-api-key": key, "Accept": "application/json"}
+
+
+def immich_download(assets, dest, limit):
+    h = immich_headers()
+    os.makedirs(dest, exist_ok=True)
+    got = 0
+    for a in assets[:limit] if limit else assets:
+        name = f"{a['id'][:8]}_{slug(a.get('originalFileName') or a['id'])}"
+        if save(f"{IMMICH}/api/assets/{a['id']}/original", h, os.path.join(dest, name)):
+            got += 1
+    print(f"{got} new file(s) in {dest} ({len(assets)} matched)")
+
+
+def immich(args):
+    h = immich_headers()
+    limit = 0
+    if "--limit" in args:
+        i = args.index("--limit")
+        limit = int(args[i + 1])
+        del args[i:i + 2]
+    cmd = args[0] if args else "albums"
+    if cmd == "albums":
+        for a in sorted(get_json(f"{IMMICH}/api/albums", h), key=lambda a: a["albumName"].lower()):
+            print(f"{a.get('assetCount', '?'):>6}  {a['albumName']}")
+    elif cmd == "album" and len(args) > 1:
+        match = [a for a in get_json(f"{IMMICH}/api/albums", h) if a["albumName"].lower() == args[1].lower()]
+        if not match:
+            die(f"no album named {args[1]!r}")
+        album = get_json(f"{IMMICH}/api/albums/{match[0]['id']}", h)
+        immich_download(album.get("assets", []), os.path.join(INPUT, "immich", slug(args[1])), limit)
+    elif cmd == "people":
+        for p in get_json(f"{IMMICH}/api/people?withHidden=false", h).get("people", []):
+            if p.get("name"):
+                print(p["name"])
+    elif cmd == "person" and len(args) > 1:
+        people = get_json(f"{IMMICH}/api/people?withHidden=false", h).get("people", [])
+        match = [p for p in people if (p.get("name") or "").lower() == args[1].lower()]
+        if not match:
+            die(f"no person named {args[1]!r}")
+        assets, page = [], 1
+        while page and (not limit or len(assets) < limit):
+            res = get_json(f"{IMMICH}/api/search/metadata", h,
+                           {"personIds": [match[0]["id"]], "type": "IMAGE", "page": page, "size": 250})
+            items = res.get("assets", {})
+            assets += items.get("items", [])
+            page = items.get("nextPage")
+            page = int(page) if page else None
+        immich_download(assets, os.path.join(INPUT, "immich", slug(args[1])), limit)
+    else:
+        die("usage: dlc-fetch immich albums | album NAME | people | person NAME [--limit N]")
+
+
+# --- Home Assistant -----------------------------------------------------------
+def ha(args):
+    token = os.environ.get("HA_TOKEN")
+    if not token:
+        die("HA_TOKEN is not set (create the deep-live-cam-integrations Secret)")
+    h = {"Authorization": f"Bearer {token}"}
+    cmd = args[0] if args else "cameras"
+    if cmd == "cameras":
+        for s in get_json(f"{HA}/api/states", h):
+            if s["entity_id"].startswith("camera."):
+                print(f"{s['entity_id']:<40} {s.get('attributes', {}).get('friendly_name', '')}")
+    elif cmd == "snap" and len(args) > 1:
+        dest = os.path.join(INPUT, "ha")
+        os.makedirs(dest, exist_ok=True)
+        path = os.path.join(dest, f"{slug(args[1])}-{time.strftime('%Y%m%d-%H%M%S')}.jpg")
+        save(f"{HA}/api/camera_proxy/{args[1]}", h, path)
+        print(path)
+    else:
+        die("usage: dlc-fetch ha cameras | snap camera.ENTITY")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] not in ("immich", "ha"):
+        print(__doc__.strip())
+        sys.exit(0 if len(sys.argv) < 2 else 1)
+    (immich if sys.argv[1] == "immich" else ha)(sys.argv[2:])

@@ -1,0 +1,36 @@
+# The family VHS conversions on the Synology (same export the home-videos indexer
+# reads), mounted read-only so Deep-Live-Cam research never writes to the archive.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-deep-live-cam-vhs
+spec:
+  capacity:
+    storage: 1Ti
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - nfsvers=4.1
+  nfs:
+    server: 10.100.1.20
+    path: /volume1/Media/VHS_Conversions
+    readOnly: true
+  claimRef:
+    name: family-vhs
+    namespace: deep-live-cam
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: family-vhs
+  namespace: deep-live-cam
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: pv-deep-live-cam-vhs
+  resources:
+    requests:
+      storage: 1Ti

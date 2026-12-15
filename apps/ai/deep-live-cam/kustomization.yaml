@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: deep-live-cam
+
+resources:
+  - 00-namespace.yaml
+  - 10-deployment.yaml
+  - 20-service.yaml
+  - 30-httproute-internal.yaml
+  - 50-networkpolicy.yaml
+
+# includeSelectors:false so NetworkPolicy peer selectors are left alone (see comfyui).
+labels:
+  - pairs:
+      managed-by: argocd
+      app.kubernetes.io/part-of: deep-live-cam
+    includeSelectors: false
+
+# nginx.conf overrides the copy baked into the image (images/deep-live-cam/nginx.conf;
+# keep the two in sync). Hash suffix rolls the pod when it changes.
+configMapGenerator:
+  - name: deep-live-cam-nginx
+    files:
+      - nginx.conf
+  - name: deep-live-cam-tools
+    files:
+      - tools/dlc-fetch
+
+images:
+  - name: registry.internal.white.fm/deep-live-cam
+    newTag: "20261213-813910c@sha256:c6489be576d15a6f6cddfc804b6f84d5ec0bfe5588454d213be6a69351b90834"

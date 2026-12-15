@@ -1,0 +1,84 @@
+# Default-deny, no internet. The pod may reach only:
+#   - cluster DNS
+#   - Immich (immich-server:2283, in-mesh mTLS), admitted by
+#     platform/policy/network-policies/immich.yaml (allow-deep-live-cam)
+#   - Home Assistant on 10.100.1.30:8123 (LAN)
+# Models are pre-seeded on the encrypted volume; see README for re-seeding.
+# Linkerd siblings (-l5d) live in platform/networking/linkerd-mesh/netpol/.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: deep-live-cam
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-research-sources
+  namespace: deep-live-cam
+spec:
+  podSelector:
+    matchLabels:
+      app: deep-live-cam
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: immich
+          podSelector:
+            matchLabels:
+              app: immich-server
+      ports:
+        - port: 2283
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 10.100.1.30/32
+      ports:
+        - port: 8123
+          protocol: TCP
+
+---
+# Authentik outpost (and the gateway) -> the pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-envoy-gateway
+  namespace: deep-live-cam
+spec:
+  podSelector:
+    matchLabels:
+      app: deep-live-cam
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: authentik
+      ports:
+        - port: 8080
+          protocol: TCP
