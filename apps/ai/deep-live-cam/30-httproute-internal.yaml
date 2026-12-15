@@ -1,0 +1,20 @@
+# No auth of its own (noVNC desktop + file browser), so internal-only and gated by
+# Authentik: the route goes to the embedded outpost, whose Proxy Provider forwards to
+# http://deep-live-cam.deep-live-cam.svc.cluster.local:8080. See README.md.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: deep-live-cam-internal
+  namespace: deep-live-cam
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-deep-live-cam-internal
+  hostnames:
+    - deep-live-cam.internal.white.fm
+  rules:
+    - backendRefs:
+        - name: authentik-server
+          namespace: authentik
+          port: 80

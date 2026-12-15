@@ -1,0 +1,15 @@
+name: deep-live-cam
+namespace: deep-live-cam
+srcPath: apps/ai/deep-live-cam
+kustomize: {}
+syncOptions:
+- CreateNamespace=true
+# deep-live-cam is scaled up by hand when wanted; keep Argo off its replicas.
+- RespectIgnoreDifferences=true
+ignoreDifferences:
+- group: apps
+  kind: Deployment
+  name: deep-live-cam
+  namespace: deep-live-cam
+  jsonPointers:
+  - /spec/replicas

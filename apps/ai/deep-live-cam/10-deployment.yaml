@@ -1,0 +1,152 @@
+# Deep-Live-Cam on rke2-node-50 (RTX 5090) as a browser desktop: noVNC at /, a
+# file browser at /files/. Image built from images/deep-live-cam. Research use with
+# Immich, Home Assistant and the family VHS archive; no internet egress (README).
+#
+# Started on demand (replicas 0 in git, Argo ignores /spec/replicas) so it never
+# holds a 5090 time-slice or VRAM while idle; see README.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deep-live-cam
+  namespace: deep-live-cam
+  labels:
+    app: deep-live-cam
+spec:
+  replicas: 0
+  strategy:
+    # RWO encrypted Longhorn volume.
+    type: Recreate
+  selector:
+    matchLabels:
+      app: deep-live-cam
+      app.kubernetes.io/part-of: deep-live-cam
+      managed-by: argocd
+  template:
+    metadata:
+      labels:
+        app: deep-live-cam
+        app.kubernetes.io/part-of: deep-live-cam
+        managed-by: argocd
+      annotations:
+        # Velero file-system backup would copy decrypted data (and the read-only NAS
+        # archive) into Kopia; the encrypted volume is covered by Longhorn backups.
+        backup.velero.io/backup-volumes-excludes: data,dshm,tmp,family-vhs
+    spec:
+      priorityClassName: high-priority
+      runtimeClassName: nvidia
+      nodeSelector:
+        kubernetes.io/hostname: rke2-node-50
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+        - key: dedicated
+          operator: Equal
+          value: gpu
+          effect: PreferNoSchedule
+        - key: dedicated
+          operator: Equal
+          value: gpu
+          effect: NoSchedule
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: deep-live-cam
+          image: registry.internal.white.fm/deep-live-cam
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DLC_MAX_MEMORY
+              value: "24"
+            - name: DLC_SCREEN
+              value: 1920x1080x24
+            - name: PATH
+              value: /opt/dlc-tools:/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+            - name: IMMICH_URL
+              value: http://immich-server.immich.svc.cluster.local:2283
+            - name: HA_URL
+              value: http://10.100.1.30:8123
+          # IMMICH_API_KEY / HA_TOKEN for dlc-fetch; optional until created (README).
+          envFrom:
+            - secretRef:
+                name: deep-live-cam-integrations
+                optional: true
+          resources:
+            requests:
+              cpu: "1"
+              memory: 4Gi
+            limits:
+              cpu: "12"
+              memory: 32Gi
+              nvidia.com/gpu: 1
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /vnc.html
+              port: 8080
+            periodSeconds: 15
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 30
+            failureThreshold: 5
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: dshm
+              mountPath: /dev/shm
+            - name: tmp
+              mountPath: /tmp
+            - name: nginx-conf
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: tools
+              mountPath: /opt/dlc-tools
+              readOnly: true
+            - name: family-vhs
+              mountPath: /data/family/vhs
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: deep-live-cam-data
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 4Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 20Gi
+        - name: nginx-conf
+          configMap:
+            name: deep-live-cam-nginx
+        - name: tools
+          configMap:
+            name: deep-live-cam-tools
+            defaultMode: 0555
+        - name: family-vhs
+          persistentVolumeClaim:
+            claimName: family-vhs
+            readOnly: true
