@@ -48,10 +48,10 @@ Save scans to `\\synology\Media\Family Archive` over SMB:
       B05-L/                box 5, loose prints (FastFoto)
         B05-L-0042.jpg
         B05-L-0042_b.jpg    the back of the same print
-      _sidecars/ ...        never; XMP sidecars sit next to their image
 
 A back is the same name plus `_b` (FastFoto's convention). The flatbed's backs
-follow the same rule so the two scanners match.
+follow the same rule so the two scanners match. XMP sidecars written by the
+pipeline sit next to their image (`B05-L-0042.jpg.xmp`), where Immich reads them.
 
 ## Backups
 
