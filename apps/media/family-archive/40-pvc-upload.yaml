@@ -1,0 +1,16 @@
+# Immich's own storage: thumbnails, previews, encoded video and anything
+# uploaded from the phone app. The scans themselves are not here: they are the
+# read-only external library in family-archive-scans (platform/storage).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: immich-upload
+  namespace: family-archive
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn-retain
+  resources:
+    requests:
+      storage: 200Gi

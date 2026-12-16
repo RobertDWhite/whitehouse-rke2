@@ -111,3 +111,27 @@ spec:
       ports:
         - port: 2283
           protocol: TCP
+---
+# The family-archive Immich (apps/media/family-archive) has no GPU of its own and
+# sends its ML jobs (faces, CLIP, OCR) here. Linkerd sibling: allow-family-archive-ml-l5d.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-family-archive-ml
+  namespace: immich
+spec:
+  podSelector:
+    matchLabels:
+      app: immich-machine-learning
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: family-archive
+          podSelector:
+            matchLabels:
+              app: immich-server
+      ports:
+        - port: 3003
+          protocol: TCP
