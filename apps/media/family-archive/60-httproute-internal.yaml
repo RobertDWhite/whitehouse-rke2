@@ -1,0 +1,22 @@
+# archive.internal.white.fm: internal only, Immich's own login.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: archive-internal
+  namespace: family-archive
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-internal-white-fm
+  hostnames:
+    - archive.internal.white.fm
+  rules:
+    # As on photos-internal: without explicit 0s, Envoy Gateway's 15s default
+    # cuts the mobile app's sync stream and large uploads.
+    - timeouts:
+        request: "0s"
+        backendRequest: "0s"
+      backendRefs:
+        - name: immich-server
+          port: 2283

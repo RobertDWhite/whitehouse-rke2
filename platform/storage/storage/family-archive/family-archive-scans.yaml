@@ -1,0 +1,38 @@
+# Master scans of the family archive on the Synology, mounted read-only into the
+# family-archive Immich as its external library. Scanners save here over SMB
+# (\\synology\Media\Family Archive). Deliberately outside the Personal share,
+# which Synology Drive syncs in full to the Mac.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-family-archive-scans
+spec:
+  capacity:
+    storage: 4Ti
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - nfsvers=4.1
+  nfs:
+    server: 10.100.1.20
+    path: /volume1/Media/Family Archive
+    readOnly: true
+  claimRef:
+    name: family-archive-scans
+    namespace: family-archive
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: family-archive-scans
+  namespace: family-archive
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: pv-family-archive-scans
+  resources:
+    requests:
+      storage: 4Ti

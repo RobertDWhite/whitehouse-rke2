@@ -1,0 +1,99 @@
+# One pod runs both the API and the background workers (thumbnails, metadata,
+# face jobs): at this size there is no reason to split them as the main Immich does.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: immich-server
+  namespace: family-archive
+spec:
+  replicas: 1
+  strategy:
+    # The upload volume is ReadWriteOnce.
+    type: Recreate
+  selector:
+    matchLabels:
+      app: immich-server
+  template:
+    metadata:
+      labels:
+        app: immich-server
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-10, rke2-node-50]
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: immich-server
+          image: ghcr.io/immich-app/immich-server
+          envFrom:
+            - configMapRef:
+                name: immich-config
+          env:
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef: {name: immich-db, key: DB_USERNAME}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: immich-db, key: DB_PASSWORD}
+            - name: DB_DATABASE_NAME
+              valueFrom:
+                secretKeyRef: {name: immich-db, key: DB_DATABASE_NAME}
+          ports:
+            - name: http
+              containerPort: 2283
+          volumeMounts:
+            - name: upload
+              mountPath: /usr/src/app/upload
+            # Add this as an external library in Immich: path /mnt/archive.
+            # Read-only, so nothing Immich does can touch the master scans.
+            - name: scans
+              mountPath: /mnt/archive
+              readOnly: true
+          startupProbe:
+            tcpSocket: {port: 2283}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 360
+          readinessProbe:
+            httpGet: {path: /api/server/ping, port: 2283}
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: {path: /api/server/ping, port: 2283}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 10
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: "6", memory: 6Gi}
+      volumes:
+        - name: upload
+          persistentVolumeClaim:
+            claimName: immich-upload
+        - name: scans
+          persistentVolumeClaim:
+            claimName: family-archive-scans
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: immich-server
+  namespace: family-archive
+spec:
+  selector:
+    app: immich-server
+  ports:
+    - name: http
+      port: 2283
+      targetPort: 2283

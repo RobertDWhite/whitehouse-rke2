@@ -1,0 +1,53 @@
+# Default-deny like the main Immich. Linkerd siblings (-l5d, port 4143) live in
+# platform/networking/linkerd-mesh/netpol/family-archive.sops.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: family-archive
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Egress stays open as in the main Immich: the ML service in the immich
+# namespace, and Immich's own downloads (reverse-geocoding data, version check).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-all-egress
+  namespace: family-archive
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-intra-namespace
+  namespace: family-archive
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-envoy-gateway
+  namespace: family-archive
+spec:
+  podSelector:
+    matchLabels:
+      app: immich-server
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+      ports:
+        - port: 2283
+          protocol: TCP
