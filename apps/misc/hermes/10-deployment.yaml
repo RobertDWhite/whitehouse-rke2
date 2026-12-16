@@ -42,28 +42,47 @@ spec:
       # oauth`, which stores a self-refreshing credential in /opt/data/auth.json on
       # the hermes-data PVC (Velero-backed).
       initContainers:
-        # Keep the API key in git authoritative. Hermes loads /opt/data/.env with
-        # override=True, and when .env has no API_SERVER_KEY it writes a freshly
-        # generated one there, which then shadows the SOPS key below and 401s
-        # the iOS app. Pin the .env line to the SOPS value on every start.
-        # The temp file lives in this container's /tmp and goes away with it.
-        - name: sync-api-key
+        # Keep the secrets in git authoritative. Hermes loads /opt/data/.env
+        # with override=True, so a copy of a secret in .env shadows the pod env:
+        # after a rotation Hermes keeps using the old value (2026-12-14: the
+        # rotated HASS_TOKEN 401'd for two days). And when .env has no
+        # API_SERVER_KEY, Hermes writes a freshly generated one there, which
+        # 401s the iOS app. On every start, rewrite each .env line whose key is
+        # in one of the gateway's secrets to the secret's value, and always pin
+        # API_SERVER_KEY. Other lines (non-secret settings) are left alone.
+        - name: sync-secret-env
           image: docker.io/nousresearch/hermes-agent
           imagePullPolicy: IfNotPresent
           command:
-            - /bin/sh
+            - python3
             - -c
             - |
-              set -eu
-              f=/opt/data/.env
-              umask 077
-              [ -f "$f" ] || : > "$f"
-              grep -v '^API_SERVER_KEY=' "$f" > /tmp/env.new || true
-              printf 'API_SERVER_KEY=%s\n' "$API_SERVER_KEY" >> /tmp/env.new
-              cat /tmp/env.new > "$f"
-          envFrom:
-            - secretRef:
-                name: hermes-api-server
+              import os, re
+              src = "/secrets"
+              f = "/opt/data/.env"
+              want = {k: open(os.path.join(src, k)).read() for k in os.listdir(src)
+                      if re.fullmatch(r"[A-Z][A-Z0-9_]*", k)}
+              lines = open(f).read().splitlines() if os.path.exists(f) else []
+              out, seen, changed = [], set(), []
+              for line in lines:
+                  m = re.match(r"([A-Z][A-Z0-9_]*)=", line)
+                  if m and m.group(1) in want:
+                      k = m.group(1)
+                      if k in seen:
+                          continue
+                      seen.add(k)
+                      new = f"{k}={want[k]}"
+                      if new != line:
+                          changed.append(k)
+                      line = new
+                  out.append(line)
+              if "API_SERVER_KEY" not in seen:
+                  out.append("API_SERVER_KEY=" + want["API_SERVER_KEY"])
+                  changed.append("API_SERVER_KEY")
+              os.umask(0o077)
+              with open(f, "w") as fh:
+                  fh.write("\n".join(out) + "\n")
+              print("synced from secrets:", ", ".join(changed) or "nothing changed")
           securityContext:
             runAsUser: 10000
             runAsGroup: 10000
@@ -78,6 +97,9 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /opt/data
+            - name: gateway-secrets
+              mountPath: /secrets
+              readOnly: true
       containers:
         - name: gateway
           image: docker.io/nousresearch/hermes-agent
@@ -226,6 +248,21 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: hermes-data
+        # Same secrets as the gateway's envFrom, read by sync-secret-env.
+        # 0444: no fsGroup on this pod (#1198), and only the init container mounts it.
+        - name: gateway-secrets
+          projected:
+            defaultMode: 0444
+            sources:
+              - secret:
+                  name: hermes-api-keys
+              - secret:
+                  name: hermes-matrix-secrets
+              - secret:
+                  name: codex-token
+                  optional: true
+              - secret:
+                  name: hermes-api-server
         # Static NFS PVs -> platform/storage/storage/hermes/synology-{pv,pvc}.yaml
         - name: nas-media
           persistentVolumeClaim:
