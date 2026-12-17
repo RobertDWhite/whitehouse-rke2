@@ -1,4 +1,25 @@
-# nemotron-transcribe's storage, split by how it is read:
+# nemotron-transcribe's storage.
+#
+# nemotron-spark (local-path on node-10): since 2026-12-17 the only volume in
+# use. data/ holds the aarch64 venv, compile caches and in-flight uploads;
+# models/ holds the 20 GiB NVFP4 checkpoint. All of it is rebuilt by the init
+# container if lost.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nemotron-spark
+  namespace: riffado
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 200Gi
+---
+# The two volumes below served the pod on node-50 (x86_64 venv) and are kept
+# for rollback only.
 #
 # nemotron-transcribe (Longhorn, single replica): the vLLM + NeMo Speech venv
 # (~15 GiB), compile caches and in-flight uploads. node-50's root disk has no
