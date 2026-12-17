@@ -1,12 +1,14 @@
 #!/bin/bash
-# Builds the vLLM + NeMo Speech venv on the Longhorn PVC (/data) and fetches the
-# NVFP4 checkpoint onto node-50's local disk (/models). Each step is skipped once
-# its marker matches, so a normal pod start costs a few seconds. Bump
-# NEMO_COMMIT / MODEL_REVISION to rebuild.
+# Builds the vLLM + NeMo Speech venv (/data) and fetches the NVFP4 checkpoint
+# (/models), both on node-10's local disk. Each step is skipped once its marker
+# matches, so a normal pod start costs a few seconds. The venv marker includes
+# the CPU architecture, so moving between node-50 (x86_64) and node-10 (aarch64)
+# rebuilds it. Bump NEMO_COMMIT / MODEL_REVISION to rebuild.
 set -euo pipefail
 cd /data
 
-marker=/data/.venv-${NEMO_COMMIT}
+arch=$(uname -m)
+marker=/data/.venv-${NEMO_COMMIT}-${arch}
 if [ ! -f "$marker" ]; then
   rm -rf /data/nemo-speech /data/venv /data/.venv-*
   git clone --filter=blob:none https://github.com/NVIDIA-NeMo/Speech.git /data/nemo-speech
@@ -19,7 +21,7 @@ if [ ! -f "$marker" ]; then
     # FlashInfer JIT-compiles its NVFP4 GEMMs with this nvcc. The lock pairs
     # nvcc 13.4 with 13.0 runtime headers, which CCCL refuses to build
     # ("CUDA compiler and CUDA toolkit headers are incompatible"); 13.0 also
-    # matches node-50's 580 driver.
+    # matches the nodes' 580 driver.
     uv pip install --python /data/venv/bin/python --no-deps \
       "nvidia-cuda-nvcc==13.0.*" "nvidia-cuda-crt==13.0.*" "nvidia-nvvm==13.0.*")
   # FlashInfer links with -L$CUDA_HOME/lib64{,/stubs} -lcudart -lnvrtc -lcuda;
@@ -32,7 +34,7 @@ if [ ! -f "$marker" ]; then
     [ -e "$b" ] || ln -s "$(basename "$f")" "$b"
   done
   mkdir -p "$cu/lib/stubs"
-  ln -sf /usr/lib/x86_64-linux-gnu/libcuda.so.1 "$cu/lib/stubs/libcuda.so"
+  ln -sf "/usr/lib/${arch}-linux-gnu/libcuda.so.1" "$cu/lib/stubs/libcuda.so"
   touch "$marker"
 fi
 

@@ -1,9 +1,10 @@
 """OpenAI-compatible /v1/audio/transcriptions in front of an on-demand vLLM
-serving NVIDIA Nemotron 3.5 Transcribe (NVFP4) on the shared RTX 5090.
+serving NVIDIA Nemotron 3.5 Transcribe (NVFP4) on the DGX Spark (GB10, node-10).
 
-vLLM only runs while there is work: a request unloads ollama-5090, starts
-`vllm serve`, transcribes, and the server is stopped after IDLE_SECONDS, so the
-5090 is free for ollama/comfyui the rest of the time (as with VibeVoice before).
+vLLM only runs while there is work: a request unloads ollama-5090 (which also
+runs on node-10 now), starts `vllm serve`, transcribes, and the server is
+stopped after IDLE_SECONDS, so its share of the Spark's memory is free the rest
+of the time.
 
 The response matches what Riffado stored from VibeVoice: `text` holds
 `[hh:mm:ss] Speaker N` blocks, plus `segments`, `language` and `duration`.
@@ -49,6 +50,7 @@ OLLAMA_URL = os.environ.get("OLLAMA_UNLOAD_URL", "")
 # vLLM refuses to start unless --gpu-memory-utilization of the card is free.
 VRAM_NEEDED_GIB = float(os.environ.get("VRAM_NEEDED_GIB", "24.0"))
 VRAM_WAIT_SECONDS = int(os.environ.get("VRAM_WAIT_SECONDS", "1800"))
+HOST_RESERVE_GIB = float(os.environ.get("HOST_RESERVE_GIB", "12"))
 TMP_DIR = os.environ.get("ADAPTER_TMP", "/data/tmp")
 # Output cap per request: a floor plus tokens per second of audio. Real speech needs
 # well under 10/s; without a cap the model can loop on music or tape noise until it
@@ -88,7 +90,7 @@ def check_auth(request: Request) -> None:
 
 
 def unload_ollama() -> None:
-    """Free the 5090: drop every model ollama-5090 has resident. Never fatal."""
+    """Free memory: drop every model ollama-5090 has resident. Never fatal."""
     if not OLLAMA_URL:
         return
     try:
@@ -106,14 +108,25 @@ def unload_ollama() -> None:
 
 
 def free_vram_gib() -> float | None:
+    """Free GPU memory in GiB. The GB10 (node-10) shares memory with the host
+    and nvidia-smi reports [N/A] there, so fall back to host MemAvailable minus
+    HOST_RESERVE_GIB (qwen-flash's watchdog kills its vLLM below 8 GiB)."""
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=30, check=True).stdout
-        return int(out.split()[0]) / 1024
+            capture_output=True, text=True, timeout=30, check=True).stdout.split()[0]
+        if "N/A" not in out:
+            return int(out) / 1024
     except Exception as e:  # noqa: BLE001
         log.info("nvidia-smi failed: %s", e)
-        return None
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / 1048576 - HOST_RESERVE_GIB
+    except OSError as e:
+        log.info("meminfo failed: %s", e)
+    return None
 
 
 async def wait_for_vram() -> None:

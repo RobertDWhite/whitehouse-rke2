@@ -12,21 +12,22 @@ https://github.com/riffado/riffado (AGPL-3.0).
 | `riffado` (Next.js app) | Deployment, `riffado.internal.white.fm` | The app itself. |
 | `riffado-postgres` | StatefulSet on Longhorn | Postgres 16. Longhorn, not NFS: Postgres on NFS is a corruption risk. |
 | `riffado-postgres-logical-backup` | CronJob 05:40 daily | `pg_dump` to the Synology so the DB is recoverable even if Longhorn is not. 14-day retention. |
-| `speaches` | Deployment, GPU on rke2-node-50 | faster-whisper behind an OpenAI-compatible `/v1/audio/transcriptions`. Loads `large-v3-turbo` in fp16 and keeps it resident. |
-| `nemotron-transcribe` | Deployment, GPU on rke2-node-50 | NVIDIA Nemotron 3.5 Transcribe (NVFP4) on an on-demand vLLM, with speaker labels. See below. |
+| `speaches` | Deployment, CPU on rke2-node-50 | faster-whisper behind an OpenAI-compatible `/v1/audio/transcriptions`. Loads `large-v3-turbo` in int8 and keeps it resident. |
+| `nemotron-transcribe` | Deployment, GPU on rke2-node-10 (GB10) | NVIDIA Nemotron 3.5 Transcribe (NVFP4) on an on-demand vLLM, with speaker labels. See below. |
 | `summary-llm` | Deployment (nginx) | Summary proxy in front of `qwen-flash` on the GB10. See below. |
 | Audio + backups | NFS `10.100.1.20:/volume1/Personal`, subPaths `Riffado/audio`, `Riffado/db-backups` | Permanent storage on the NAS, same share Gramps uses. |
 
 Summaries use `qwen4-35b-a3b` on the GB10 through `summary-llm`.
 
-## Why speaches is on node-50 and not the GB10
+## Why speaches runs on node-50's CPU
 
-The arm64 speaches image ships a CPU-only CTranslate2 ("This CTranslate2
-package was not compiled with CUDA support", verified 2026-09-19 on
-rke2-node-10). whisper.cpp's CUDA image is amd64-only as well. The 5090 on
-rke2-node-50 runs the standard amd64 CUDA image, so that is where Whisper
-lives. node-50's time-slicing was raised 4 -> 6 to fit it next to
-comfyui/invokeai/ollama-5090/immich-ml.
+Since 2026-12-17 the RTX 5090 holds a single LLM (qwen-flash's 5090 server),
+so speaches runs faster-whisper in int8 on node-50's CPU (8 threads). It
+cannot use the GB10 either: the arm64 speaches image ships a CPU-only
+CTranslate2 ("This CTranslate2 package was not compiled with CUDA support",
+verified 2026-09-19 on rke2-node-10), and whisper.cpp's CUDA image is
+amd64-only as well. Putting Whisper back on a GPU needs a CUDA build of
+CTranslate2 for arm64.
 
 ## First run
 
@@ -69,7 +70,7 @@ providers, Custom, as in First run above. Auto-summarize is on
 speaches returns plain text, so speaker-labelled transcripts come from
 `nemotron-transcribe`: NVIDIA's
 [Nemotron 3.5 Transcribe](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-NVFP4)
-(30B-A4B, NVFP4: the only precision NVIDIA supports on the RTX 5090) on vLLM
+(30B-A4B, NVFP4) on vLLM
 0.32 with NeMo Speech at the commit in `54-nemotron-deployment.yaml`. It
 replaced VibeVoice-ASR on 2026-10-29.
 
@@ -80,22 +81,36 @@ shape VibeVoice did: `[hh:mm:ss] Speaker N` blocks in `text`, plus `segments`,
 and the word timings from its CTC timestamp head. It decodes any audio with
 PyAV, sends up to ~30 min per request and splits longer recordings near a
 pause; speaker numbers restart in each piece. (The model takes an hour, but on
-the 32 GB 5090 vLLM's startup profiling of a 60 min clip runs the audio encoder
-out of memory.) The model tags
+the 32 GB 5090, where it ran until 2026-12-17, vLLM's startup profiling of a
+60 min clip ran the audio encoder out of memory; the chunk size was kept.) The
+model tags
 at most four speakers.
 
-**On demand.** vLLM only runs while there is work. A request unloads
-ollama-5090's models, starts vLLM (several minutes from cold), transcribes, and vLLM stops after
-`IDLE_SECONDS` (10 min), so idle VRAM is ~0 and the 5090 stays usable for
-ollama/comfyui. vLLM takes 76% of the 5090 (~24 GiB) while it runs, without MTP speculative
-decoding (its draft workspace did not fit), leaving room
-for speaches. Requests are processed one at a time; others wait their turn.
+**On demand, on the GB10.** Since 2026-12-17 nemotron-transcribe runs on the
+DGX Spark (node-10) next to qwen-flash. vLLM only runs while there is work. A
+request unloads ollama-5090's models (also on node-10), waits until host
+`MemAvailable` minus a 12 GiB reserve covers its budget (the GB10 shares memory
+with the CPU, and `nvidia-smi` reports no free memory there), starts vLLM
+(several minutes from cold), transcribes, and vLLM stops after `IDLE_SECONDS`
+(10 min), so it holds nothing while idle. vLLM's budget is 0.19 of the GB10
+(~23 GiB, what it had on the 5090), without MTP speculative decoding (its
+draft workspace sits outside the budget). Requests are processed one at a
+time; others wait their turn.
 
-**Storage.** The 20 GiB checkpoint is on node-50's local disk
-(`nemotron-models`, local-path): from Longhorn it loaded at 8-12 MB/s, 15 min
-per cold start. The venv (~15 GiB) and compile caches are on Longhorn
-(`nemotron-transcribe`), because node-50's root disk (~86% full, kubelet image
-GC at 85%) has no room for both. The init container builds the venv and
+The very first start on the GB10 JIT-compiles FlashInfer's FP4 GEMM and MoE
+kernels for sm_120/121 (about 25 minutes, peaking near 40 GiB of host memory
+with nvcc running). That was done on 2026-12-17 with qwen-flash scaled down;
+the results are cached under `data/home` and `data/cache` on `nemotron-spark`,
+so later cold starts only load the model (a few minutes). A 10 s clip then
+transcribes in about 2 s. Wiping that volume, or bumping `NEMO_COMMIT`, means
+paying the compile again, so do it while qwen-flash's watchdog has room.
+
+**Storage.** The aarch64 venv (~15 GiB), compile caches and the 20 GiB
+checkpoint share one local-path volume on node-10 (`nemotron-spark`, subPaths
+`data` and `models`). The node-50 volumes it used before (`nemotron-models`,
+local-path, and `nemotron-transcribe`, Longhorn, with an x86_64 venv) are kept
+for rollback. The venv marker includes the CPU architecture, so moving the pod
+between nodes rebuilds it. The init container builds the venv and
 downloads the checkpoint on first start (or after bumping `NEMO_COMMIT` /
 `MODEL_REVISION`); otherwise it is a no-op. No image to build: the pod runs the
 stock `ghcr.io/astral-sh/uv:python3.13-trixie` image (Renovate-tracked; it has
@@ -105,8 +120,8 @@ Riffado provider: Custom, base URL
 `http://nemotron-transcribe.riffado.svc.cluster.local/v1`, model
 **`nemotron-transcribe`** (a name containing `diarize` takes Riffado's OpenAI
 diarization path). The API key is `NEMOTRON_API_KEY` in `11-secret.sops.yaml`.
-`WHISPER_REQUEST_TIMEOUT_MS` is 6 h. An interrupted run (pod restart, node-50
-rebooting to the desktop) starts over.
+`WHISPER_REQUEST_TIMEOUT_MS` is 6 h. An interrupted run (pod restart, node
+reboot) starts over.
 
 To backfill older recordings, run
 [`scripts/transcribe-batch.py`](scripts/transcribe-batch.py) from a machine with

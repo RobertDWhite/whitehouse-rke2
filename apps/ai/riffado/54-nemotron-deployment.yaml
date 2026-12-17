@@ -1,20 +1,23 @@
 # Speaker-aware transcription for Riffado: NVIDIA Nemotron 3.5 Transcribe
-# (30B-A4B, NVFP4: the only precision NVIDIA supports on the RTX 5090) on vLLM,
-# behind an OpenAI-compatible /v1/audio/transcriptions (nemotron/adapter.py).
-# Replaced VibeVoice-ASR on 2026-10-29.
+# (30B-A4B, NVFP4) on vLLM, behind an OpenAI-compatible
+# /v1/audio/transcriptions (nemotron/adapter.py). Replaced VibeVoice-ASR on
+# 2026-10-29.
 #
-# vLLM runs only while there is work. A request unloads ollama-5090, starts
-# vLLM (a few minutes cold), transcribes, and vLLM stops after IDLE_SECONDS, so
-# idle VRAM is ~0 and the 5090 stays usable for ollama/comfyui. Up to ~30 min
-# goes in one request (on the 32 GB 5090 vLLM's startup profiling of a 60 min
-# clip runs the audio encoder out of memory); longer recordings are split near
-# a pause and speaker numbers restart per chunk.
+# Runs on the DGX Spark (GB10, node-10) since 2026-12-17: the RTX 5090 on
+# node-50 is dedicated to one LLM (qwen-flash's 5090 server). The GB10 shares
+# its 128 GB between CPU and GPU, so the budget below is a fraction of that.
 #
-# The 20 GiB checkpoint is on node-50's local disk (nemotron-models, local-path):
-# from Longhorn it loaded at 8-12 MB/s, 15 min per cold start. The ~15 GiB venv
-# (vLLM + NeMo Speech at NEMO_COMMIT) and compile caches stay on Longhorn
-# (nemotron-transcribe), because node-50's root disk has no room for both. The
-# init container builds/downloads them once; afterwards it is a no-op.
+# vLLM runs only while there is work. A request unloads ollama-5090 (also on
+# node-10), waits until enough memory is free, starts vLLM (a few minutes
+# cold), transcribes, and vLLM stops after IDLE_SECONDS, so it holds nothing
+# while idle. Up to ~30 min goes in one request; longer recordings are split
+# near a pause and speaker numbers restart per chunk.
+#
+# The aarch64 venv (vLLM + NeMo Speech at NEMO_COMMIT, ~15 GiB), compile
+# caches and the 20 GiB checkpoint all sit on node-10's local NVMe
+# (nemotron-spark, local-path). The init container builds/downloads them once;
+# afterwards it is a no-op. The old node-50 volumes (nemotron-transcribe,
+# nemotron-models) are kept for rollback.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -34,22 +37,24 @@ spec:
       labels:
         app: nemotron-transcribe
     spec:
-      # node-50's 6 GPU slots are usually all taken. Recreate frees this pod's
-      # slot during a rollout, and a lower-priority GPU pod restarting at the
-      # same moment could take it (2026-12-17: transcription down ~45 min).
-      # high-priority lets the scheduler preempt a priority-0 GPU pod instead.
+      # Recreate frees this pod's GPU slot during a rollout, and a
+      # lower-priority GPU pod restarting at the same moment could take it
+      # (2026-12-17: transcription down ~45 min on node-50). high-priority lets
+      # the scheduler preempt a priority-0 GPU pod instead.
       priorityClassName: high-priority
       runtimeClassName: nvidia
       nodeSelector:
-        kubernetes.io/hostname: rke2-node-50
+        kubernetes.io/hostname: rke2-node-10
+      # The dedicated toleration also exempts the pod from the
+      # keep-general-pods-off-node-10 admission policy.
       tolerations:
         - key: dedicated
           operator: Equal
-          value: gpu
+          value: llm
           effect: PreferNoSchedule
         - key: dedicated
           operator: Equal
-          value: gpu
+          value: llm
           effect: NoSchedule
       securityContext:
         runAsNonRoot: true
@@ -73,8 +78,8 @@ spec:
             - {name: MODEL_REVISION, value: 539e1d17115d8b52de3b4c8b092eb55abd1cc458}
             - {name: MODEL_DIR, value: /models/Nemotron-3.5-Transcribe-NVFP4}
           volumeMounts:
-            - {name: data, mountPath: /data}
-            - {name: models, mountPath: /models}
+            - {name: spark, mountPath: /data, subPath: data}
+            - {name: spark, mountPath: /models, subPath: models}
             - {name: scripts, mountPath: /scripts}
           resources:
             requests: {cpu: 500m, memory: 1Gi}
@@ -116,20 +121,20 @@ spec:
             - {name: VLLM_MAX_AUDIO_CLIP_FILESIZE_MB, value: "180"}
             - {name: VLLM_USE_V2_MODEL_RUNNER, value: "0"}
             - {name: VLLM_DISABLED_KERNELS, value: FlashInferFP8ScaledMMLinearKernel}
-            # adapter.py waits for this much free (nvidia-smi) before starting
-            # vLLM: 72% of the card plus ~0.5 GiB for vLLM's own CUDA context.
+            # adapter.py waits for this much free before starting vLLM: the
+            # 0.19 budget (22.7 GiB of the GB10's 119.7) plus ~0.5 GiB of CUDA
+            # context. nvidia-smi reports no free memory on the GB10, so the
+            # adapter reads host MemAvailable minus HOST_RESERVE_GIB instead.
             - {name: VRAM_NEEDED_GIB, value: "23.2"}
-            # The card's flags are for a 96 GB RTX PRO 6000. On the 32 GB 5090:
-            # 72% of the card, 22.6 GiB (the rest is speaches, immich-ml,
-            # humanizer-detector and comfyui: ~7.7 GiB on 2026-12-11, which left
-            # 23.3 GiB free and failed vLLM's startup check at 76%),
-            # and no MTP speculative decoding: its draft step allocates a
-            # FlashInfer workspace outside vLLM's budget on the first request and
-            # ran the card out of memory.
+            - {name: HOST_RESERVE_GIB, value: "12"}
+            # The card's flags are for a 96 GB RTX PRO 6000. Here: the same
+            # ~22.6 GiB budget the 32 GB 5090 used (0.19 of the GB10), and no
+            # MTP speculative decoding: its draft step allocates a FlashInfer
+            # workspace outside vLLM's budget on the first request.
             - name: VLLM_EXTRA_ARGS
               value: >-
                 ["--trust-remote-code", "--dtype", "bfloat16", "--kv-cache-dtype", "fp8",
-                "--gpu-memory-utilization", "0.72",
+                "--gpu-memory-utilization", "0.19",
                 "--max-model-len", "65536", "--max-num-batched-tokens", "4096", "--max-num-seqs", "2",
                 "--enable-chunked-prefill", "--no-enable-prefix-caching",
                 "--use-replayssm", "--mamba-backend", "flashinfer", "--mamba-cache-mode", "none",
@@ -142,13 +147,12 @@ spec:
                 secretKeyRef: {name: riffado-env, key: NEMOTRON_API_KEY}
           resources:
             # vLLM stages the 20 GiB checkpoint through RAM while loading.
-            # node-50 has 47 GiB in total.
             requests:
               cpu: "2"
               memory: 12Gi
             limits:
               cpu: "12"
-              memory: 30Gi
+              memory: 40Gi
               nvidia.com/gpu: 1
           readinessProbe:
             httpGet: {path: /health, port: http}
@@ -161,8 +165,8 @@ spec:
             timeoutSeconds: 10
             failureThreshold: 4
           volumeMounts:
-            - {name: data, mountPath: /data}
-            - {name: models, mountPath: /models}
+            - {name: spark, mountPath: /data, subPath: data}
+            - {name: spark, mountPath: /models, subPath: models}
             - {name: scripts, mountPath: /scripts}
             - {name: shm, mountPath: /dev/shm}
           securityContext:
@@ -170,12 +174,9 @@ spec:
             capabilities:
               drop: [ALL]
       volumes:
-        - name: data
+        - name: spark
           persistentVolumeClaim:
-            claimName: nemotron-transcribe
-        - name: models
-          persistentVolumeClaim:
-            claimName: nemotron-models
+            claimName: nemotron-spark
         - name: scripts
           configMap:
             name: nemotron-transcribe
