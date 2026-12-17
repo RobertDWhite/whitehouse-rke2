@@ -6,7 +6,7 @@ Paste text, pick a mode (Standard, Academic, Casual, Simple, Keep my voice) and 
 
 ## Detector
 
-Both panels show **AI %** from `humanizer-detector` (`detector/app.py`, `25-detector.yaml`). It's a logistic ensemble of three open trained classifiers, running on one time-sliced RTX 5090 slice on node-50:
+Both panels show **AI %** from `humanizer-detector` (`detector/app.py`, `25-detector.yaml`). It's a logistic ensemble of three open trained classifiers, running on a time-sliced GPU slot on the DGX Spark (GB10, node-10; on the RTX 5090 on node-50 until 2026-12-17):
 
 | model | base | notes |
 |---|---|---|
@@ -42,7 +42,7 @@ In testing, best-of-4 plus one polish round took 12/12 GPT-4/ChatGPT/qwen texts 
 ## Layout
 
 - `src/index.html` / `src/nginx.conf`: the page and nginx, generated into a ConfigMap. Editing either rolls the pod. nginx proxies only `POST /api/chat` (qwen-flash chat completions) and `POST /api/detect` (the detector).
-- `detector/`: the FastAPI service and Dockerfile. Weights are baked into the image because node-50 has no persistent storage. Build it in-cluster and push straight to the registry service; the image is about 9 GB:
-  `docker buildx build --builder <k8s builder> --platform linux/amd64 --output "type=image,name=registry.registry.svc.cluster.local:5000/humanizer-detector:<ver>,push=true,registry.insecure=true" .`
+- `detector/`: the FastAPI service and Dockerfile. Weights are baked into the image so the pod does not depend on the Hub at start. Since 0.2.0 the image is built on `python:3.12-slim` with PyTorch's cu130 wheels (the `pytorch/pytorch` base is amd64-only). Build it in-cluster on node-10 and push straight to the registry service; the image is about 9 GB:
+  `docker buildx build --builder <k8s builder> --platform linux/arm64 --provenance=false --output "type=image,name=registry.registry.svc.cluster.local:5000/humanizer-detector:<ver>,push=true,registry.insecure=true" .`
   Then pin `newTag` and `digest` in `kustomization.yaml`. Get the digest with `curl -I` against `registry.internal.white.fm/v2/humanizer-detector/manifests/<ver>`.
 - Text never leaves the cluster. The page keeps your last input in `localStorage`.

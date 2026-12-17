@@ -1,3 +1,7 @@
+# Despite the name, this Ollama runs on the DGX Spark (GB10, node-10) since
+# 2026-12-17: the RTX 5090 on node-50 is dedicated to one LLM (qwen-flash's
+# 5090 server). The name stays because the router, exporter, Open WebUI and
+# nemotron-transcribe all address ollama-5090.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -5,9 +9,8 @@ metadata:
   namespace: ai-stack
 spec:
   replicas: 1
-  # Recreate, not RollingUpdate: node-50's GPU slots are all in use, so a
-  # surge pod has to wait for a slot and can take one another GPU app is
-  # restarting into.
+  # Recreate, not RollingUpdate: a surge pod would need a second GPU slot
+  # and could take one another GPU app is restarting into.
   strategy:
     type: Recreate
   selector:
@@ -21,7 +24,9 @@ spec:
       priorityClassName: high-priority
       runtimeClassName: nvidia
       nodeSelector:
-        kubernetes.io/hostname: rke2-node-50
+        kubernetes.io/hostname: rke2-node-10
+      # The dedicated toleration also exempts the pod from the
+      # keep-general-pods-off-node-10 admission policy.
       tolerations:
         - key: node.kubernetes.io/not-ready
           operator: Exists
@@ -33,11 +38,11 @@ spec:
           tolerationSeconds: 30
         - key: dedicated
           operator: Equal
-          value: gpu
+          value: llm
           effect: PreferNoSchedule
         - key: dedicated
           operator: Equal
-          value: gpu
+          value: llm
           effect: NoSchedule
       containers:
         - name: ollama
