@@ -1,0 +1,69 @@
+# qwen-router: one endpoint for interactive clients. It sends each request to
+# the RTX 5090 copy (qwen-5090) and falls back to the GB10 copy (qwen-flash)
+# when the 5090 has no ready pod or refuses the connection (node-50 off,
+# restarting, loading). Both serve the same model names, so clients do not
+# notice which one answered, apart from speed.
+#
+# Batch clients (Graphiti, brain jobs, n8n, Riffado summaries, ...) keep using
+# the qwen-flash Service directly so they do not compete with interactive use.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qwen-router
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: qwen-router
+  template:
+    metadata:
+      labels:
+        app: qwen-router
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: qwen-router
+      containers:
+        - name: nginx
+          image: nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet: {path: /router-health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /router-health, port: http}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: conf
+          configMap:
+            name: qwen-router
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi

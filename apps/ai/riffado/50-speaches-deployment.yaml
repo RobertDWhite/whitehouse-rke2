@@ -1,9 +1,10 @@
 # GPU Whisper for Riffado: faster-whisper (CTranslate2) behind an
 # OpenAI-compatible /v1/audio/transcriptions.
 #
-# Lives on rke2-node-50 (RTX 5090). The GB10 (node-10) was tried first and the
-# arm64 CUDA image turned out to carry a CPU-only CTranslate2, so it cannot use
-# that GPU. See README.md.
+# Lives on rke2-node-50 and, since 2026-12-17, runs on its CPU (int8): the RTX
+# 5090 is dedicated to one LLM (qwen-flash's 5090 server). The GB10 (node-10)
+# cannot take it either: the arm64 CUDA image carries a CPU-only CTranslate2.
+# See README.md.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,7 +28,6 @@ spec:
     spec:
       # Same GPU-slot race as nemotron-transcribe (see 54-nemotron-deployment.yaml).
       priorityClassName: high-priority
-      runtimeClassName: nvidia
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -83,9 +83,11 @@ spec:
               containerPort: 8000
           env:
             - name: WHISPER__INFERENCE_DEVICE
-              value: cuda
+              value: cpu
             - name: WHISPER__COMPUTE_TYPE
-              value: float16
+              value: int8
+            - name: WHISPER__CPU_THREADS
+              value: "8"
             # Keep the model resident: a cold load costs more than the VRAM.
             # speaches 0.8.x reads this as WHISPER__TTL; STT_MODEL_TTL and
             # PRELOAD_MODELS were silently ignored (model offloaded after 300s).
@@ -109,9 +111,8 @@ spec:
               cpu: 500m
               memory: 2Gi
             limits:
-              cpu: "4"
+              cpu: "8"
               memory: 8Gi
-              nvidia.com/gpu: 1
           # 0.8.x has no preload setting: load the model onto the GPU once the
           # server is up so the first transcription doesn't pay the ~55s load.
           # Never fails the hook; a miss just means a lazy load later.
