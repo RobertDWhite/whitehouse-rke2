@@ -5,6 +5,11 @@ metadata:
   namespace: ai-stack
 spec:
   replicas: 1
+  # Recreate, not RollingUpdate: node-50's GPU slots are all in use, so a
+  # surge pod has to wait for a slot and can take one another GPU app is
+  # restarting into.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: ollama-5090

@@ -34,6 +34,11 @@ spec:
       labels:
         app: nemotron-transcribe
     spec:
+      # node-50's 6 GPU slots are usually all taken. Recreate frees this pod's
+      # slot during a rollout, and a lower-priority GPU pod restarting at the
+      # same moment could take it (2026-12-17: transcription down ~45 min).
+      # high-priority lets the scheduler preempt a priority-0 GPU pod instead.
+      priorityClassName: high-priority
       runtimeClassName: nvidia
       nodeSelector:
         kubernetes.io/hostname: rke2-node-50
