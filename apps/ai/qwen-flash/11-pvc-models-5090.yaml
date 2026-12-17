@@ -1,0 +1,16 @@
+# The 5090 copy's checkpoint (~43 GiB) and compile caches on node-50's local
+# NVMe (/opt/local-path-provisioner, ~390 GiB free), not its root disk. The
+# uncensored checkpoint has no hub copy: it was streamed from node-10's
+# qwen-flash-models PVC and checked file by file with sha256 (README.md).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: qwen-5090-models
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  storageClassName: local-path
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 120Gi

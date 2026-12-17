@@ -1,3 +1,5 @@
+# qwen-flash: the GB10 copy. Batch clients (Graphiti, brain jobs, n8n, Riffado
+# summaries, congress-trades, app-store reviews, SDR research) call it directly.
 apiVersion: v1
 kind: Service
 metadata:
@@ -5,6 +7,34 @@ metadata:
 spec:
   selector:
     app: qwen-flash
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# qwen-5090: the RTX 5090 copy. Clients should use qwen-router instead, which
+# falls back to the GB10 when node-50 is off.
+apiVersion: v1
+kind: Service
+metadata:
+  name: qwen-5090
+spec:
+  selector:
+    app: qwen-5090
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# qwen-router: 5090 first, GB10 as fallback. For interactive clients (Hermes,
+# OpenCode, Tally, Keystone, the humanizer, the LAN).
+apiVersion: v1
+kind: Service
+metadata:
+  name: qwen-router
+spec:
+  selector:
+    app: qwen-router
   ports:
     - name: http
       port: 8000

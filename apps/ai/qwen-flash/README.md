@@ -4,6 +4,17 @@ The `qwen-flash` service runs an **uncensored** Qwen4-35B-A3B on the DGX Spark (
 
 The deployment follows the [vLLM DGX Spark recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B?hardware=dgx_spark_gb10): FP8 KV cache, FP8 sparse-attention indexer cache, three-token MTP speculative decoding, and the `qwen4` tool and reasoning parsers. MoE experts use Marlin (weight-only FP4; GB10 has no native FP4 MMA in this build). The context limit is 262144 tokens, with up to eight sequences and an 8192-token prefill batch. The model takes text, images and video.
 
+## RTX 5090 copy and qwen-router (since 2026-12-17)
+
+The same checkpoint also runs alone on the RTX 5090 on node-50 (`qwen-5090`, [21-deployment-5090.yaml](21-deployment-5090.yaml)). Interactive clients go through **`qwen-router`** (`http://qwen-router.qwen-flash.svc.cluster.local:8000/v1`, and the LAN IP `10.99.5.128`). It is nginx that sends each request to the 5090 and retries on the GB10 if the 5090 refuses or has no ready pod (node-50 off, restarting, loading). Both copies serve the same model names.
+
+- Interactive, via qwen-router: Hermes (media), OpenCode, Tally's money assistant (first picker entry), Keystone vision, the humanizer, and LAN clients.
+- Batch, on the GB10 `qwen-flash` Service directly: Graphiti, brain jobs, n8n, Riffado summaries, congress-trades, App Store reviews, SDR research, Tally's Amazon categorizer, home-videos.
+
+The 5090 serves up to 131072 tokens (the GB10 copy keeps 262144). A longer request to qwen-router gets a 400 from the 5090 and is not retried, so OpenCode's limit is set to 131072. Its budget is 0.97 of the card: weights and non-torch memory take 24.1 GiB, activations 1.8 GiB and CUDA graphs 0.3 GiB, and the rest is KV cache. Nothing else may use the card. speaches (2.6 GiB) moved to CPU, and Immich ML, Ollama, the humanizer detector and nemotron-transcribe moved off as well. deep-live-cam, ComfyUI and InvokeAI are on-demand (replicas 0); starting one takes memory the 5090 server needs. To fit, the prefill batch is 4096 tokens, the encoder is profiled for two images and no video, and CUDA graphs are captured only for batch sizes up to 16.
+
+The image is the official `vllm/vllm-openai:qwen4-x86_64-cu132`. It targets CUDA 13.2 while node-50's 580 driver is CUDA 13.0, and runs through CUDA minor-version compatibility. The checkpoint lives on node-50's local NVMe (`qwen-5090-models`). There is no hub copy of the uncensored build, so it was streamed from node-10's PVC pod-to-pod and checked file by file with `sha256sum`. To redo that, run a pod on each node with the PVC mounted, `nc -l -p 9000 | tar -x` on node-50, and `tar -c Qwen4-35B-A3B-NVFP4-uncensored-2dcbb0b | nc <dst-ip> 9000` on node-10. A temporary NetworkPolicy has to allow the port. Expect ~10 MB/s: the two nodes are on different subnets.
+
 ## Memory and startup
 
 GPU weights are about 23 GiB. The 19 GiB PLE n-gram table stays in the checkpoint files (`--engram-config {"disk_offload":true}`) and is read through page cache each step, so it does not pin host memory. vLLM uses a 0.3 GPU memory budget (0.4 until 2026-12-17, when nemotron-transcribe, ollama-5090 and humanizer-detector moved here from node-50), which leaves room for roughly 0.8M KV tokens. Because CUDA and Linux share the same physical memory, the startup guard requires 48 GiB of available host memory, and a watchdog stops vLLM below 8 GiB. The host GPU clock cap remains at 2200 MHz.

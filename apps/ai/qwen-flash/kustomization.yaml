@@ -6,9 +6,18 @@ namespace: qwen-flash
 resources:
   - 00-namespace.yaml
   - 10-pvc-models.yaml
+  - 11-pvc-models-5090.yaml
   - 20-deployment.yaml
+  - 21-deployment-5090.yaml
+  - 25-router.yaml
   - 30-service.yaml
   - 31-service-lb.yaml
+
+# The hash suffix rolls qwen-router when nginx.conf changes.
+configMapGenerator:
+  - name: qwen-router
+    files:
+      - router/nginx.conf
 
 commonLabels:
   app.kubernetes.io/part-of: qwen-flash

@@ -1,5 +1,5 @@
 # =============================================================
-# qwen-flash namespace: Qwen3.8-Flash-Next vLLM server on node-10
+# qwen-flash namespace: Qwen4 vLLM on node-10 (GB10) and node-50 (5090)
 # =============================================================
 # OpenAI-compatible API on :8000 for in-cluster consumers (hermes, ...) and the
 # LAN. Egress stays open: the fetch-weights init container downloads the
@@ -34,9 +34,11 @@ metadata:
   name: allow-api
   namespace: qwen-flash
 spec:
+  # Every API pod: the GB10 vLLM, the 5090 vLLM and qwen-router (the
+  # kustomization stamps part-of on all of them).
   podSelector:
     matchLabels:
-      app: qwen-flash
+      app.kubernetes.io/part-of: qwen-flash
   policyTypes: [Ingress]
   ingress:
     - from:
