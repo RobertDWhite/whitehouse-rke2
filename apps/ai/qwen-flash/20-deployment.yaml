@@ -5,11 +5,11 @@
 # rollback. CUDA shares host memory, so retain the host watchdog. The 19 GiB
 # PLE n-gram table is read from the checkpoint files (engram disk_offload) so
 # it lives in reclaimable page cache instead of pinned host memory.
-# A 0.2 GPU budget and 36 GiB startup gate leave room for the GPU services
+# A 0.25 GPU budget and 40 GiB startup gate leave room for the GPU services
 # that moved here from node-50 on 2026-12-17 (nemotron-transcribe, ollama-5090,
 # humanizer-detector). At 0.3 a nemotron-transcribe cold start pushed host
-# MemAvailable under the watchdog's 8 GiB twice (2026-12-17); 0.2 still holds
-# ~6 GiB of KV (~410K tokens, 1.6 full contexts).
+# MemAvailable under the watchdog's 8 GiB twice (2026-12-17). 0.2 fails to
+# start: the 23.7 GiB of weights leave no KV cache inside a 23.9 GiB budget.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -55,7 +55,7 @@ spec:
               done
           env:
             - name: MIN_GIB
-              value: '36'
+              value: '40'
           resources:
             requests:
               cpu: 10m
@@ -119,11 +119,11 @@ spec:
             - --engram-config
             - '{"disk_offload":true}'
             - --gpu-memory-utilization
-            - '0.2'
+            - '0.25'
             - --max-model-len
             - '262144'
-            # Hybrid attention keeps KV small (~410K tokens fit in the 0.2
-            # budget), so 8 slots cost no extra memory.
+            # Hybrid attention keeps KV small (several hundred thousand
+            # tokens fit in the 0.25 budget), so 8 slots cost no extra memory.
             - --max-num-seqs
             - '8'
             - --max-num-batched-tokens
