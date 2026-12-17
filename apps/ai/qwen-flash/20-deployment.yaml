@@ -8,10 +8,13 @@
 # A 0.3 GPU budget and 48 GiB startup gate leave room for the GPU services
 # that moved here from node-50 on 2026-12-17 (nemotron-transcribe, ollama-5090,
 # humanizer-detector). At 0.3 a nemotron-transcribe cold start pushed host
-# MemAvailable under the watchdog's 8 GiB twice (2026-12-17), but lower
-# budgets do not start: 0.2 left no KV cache and 0.25 only 1.45 GiB (78K
-# tokens), while 0.3 gets 18.5 GiB. vLLM's accounting on the GB10 is not
-# linear in the budget, so keep 0.3.
+# MemAvailable under the watchdog's 8 GiB (2026-12-17). Lower budgets do not
+# help: on the GB10 vLLM counts other processes' memory as its own
+# "non-torch" usage, so the KV cache it gets from a budget depends on what
+# else is resident (0.2 got none, 0.25 1.45 GiB, 0.3 between 6 and 18.5 GiB).
+# The KV cache is therefore fixed at 4 GiB (--kv-cache-memory-bytes, ~275K
+# tokens; one 262144-token context needs 3.44 GiB), which caps vLLM at
+# ~30 GiB whatever else runs.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -122,10 +125,12 @@ spec:
             - '{"disk_offload":true}'
             - --gpu-memory-utilization
             - '0.3'
+            - --kv-cache-memory-bytes
+            - '4294967296'
             - --max-model-len
             - '262144'
-            # Hybrid attention keeps KV small (~1.27M tokens fit in the 0.3
-            # budget), so 8 slots cost no extra memory.
+            # Hybrid attention keeps KV small, so 8 slots fit in the fixed
+            # 4 GiB KV cache below for typical batch prompts.
             - --max-num-seqs
             - '8'
             - --max-num-batched-tokens
