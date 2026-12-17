@@ -1,3 +1,8 @@
+# Immich machine learning (CLIP smart search, faces) on node-50's CPU.
+# Until 2026-12-17 this ran the -cuda image on the RTX 5090; the card is now
+# dedicated to one LLM (qwen-flash's 5090 server). The CUDA image is amd64-only,
+# so it cannot move to the GB10 either. The deployment keeps its old name so
+# dashboards and history still line up.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,10 +20,6 @@ spec:
       labels:
         app: immich-machine-learning
     spec:
-      # node-50's containerd does NOT default to the nvidia runtime (node-10 does),
-      # so without this the driver libs aren't injected and CUDA fails with "driver
-      # insufficient" / GPU=-1 even though the host driver is current.
-      runtimeClassName: nvidia
       nodeSelector:
         kubernetes.io/hostname: rke2-node-50
       tolerations:
@@ -33,12 +34,15 @@ spec:
           operator: Equal
       containers:
         - name: immich-ml
-          # CUDA build (amd64) so onnxruntime uses CUDAExecutionProvider on the 5090.
-          # Tag pinned here (not in kustomization images:) so the -cuda suffix isn't stripped.
-          image: ghcr.io/immich-app/immich-machine-learning:v3.4.3-cuda
+          # CPU build. Tag pinned here, as it was for the -cuda image.
+          image: ghcr.io/immich-app/immich-machine-learning:v3.4.3
           resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
             limits:
-              nvidia.com/gpu: 1
+              cpu: "8"
+              memory: 8Gi
           ports:
             - containerPort: 3003
           env:

@@ -1,8 +1,10 @@
-FROM pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime
-ENV PIP_NO_CACHE_DIR=1 PIP_BREAK_SYSTEM_PACKAGES=1 HF_HOME=/models HF_HUB_DISABLE_TELEMETRY=1 PYTHONUNBUFFERED=1
-RUN pip install "transformers==5.25.0" "fastapi==0.165.0" "uvicorn==0.55.0" sentencepiece protobuf
-# Bake the weights in: node-50 has no persistent storage and pods should not
-# depend on the HF Hub at start.
+# pytorch/pytorch is amd64-only; PyTorch's cu130 wheels exist for amd64 and
+# arm64, so this base builds for node-10 (GB10, aarch64) as well as node-50.
+FROM python:3.12-slim-trixie
+ENV PIP_NO_CACHE_DIR=1 PIP_RETRIES=10 PIP_DEFAULT_TIMEOUT=300 PIP_BREAK_SYSTEM_PACKAGES=1 HF_HOME=/models HF_HUB_DISABLE_TELEMETRY=1 PYTHONUNBUFFERED=1
+RUN pip install "torch==2.14.1" --index-url https://download.pytorch.org/whl/cu130 \
+ && pip install "transformers==5.25.0" "fastapi==0.165.0" "uvicorn==0.55.0" sentencepiece protobuf
+# Bake the weights in so pods do not depend on the HF Hub at start.
 RUN python -c "from huggingface_hub import snapshot_download as s; \
 [s(m, allow_patterns=['*.json','*.safetensors','*.model','*.txt']) for m in \
 ['fakespot-ai/roberta-base-ai-text-detection-v1','desklib/ai-text-detector-v1.01','ShantanuT01/vanguard-ai-text-detector']]" \
