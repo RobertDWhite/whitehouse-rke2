@@ -19,6 +19,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 import aiohttp
+import inbox
 from nio import (
     AsyncClient,
     AsyncClientConfig,
@@ -142,6 +143,14 @@ class Reader:
         self.wake = asyncio.Event()
         self.last_secret_warning = 0.0
         self.synced_once = False
+        self.last_prune = 0.0
+        if self.state.queue and not forwarding_configured():
+            # Messages held for the webhook before pull mode existed: move them to the inbox.
+            for item in self.state.queue:
+                inbox.append(item["payload"])
+            LOG.info("moved %d held webhook message(s) into the inbox", len(self.state.queue))
+            self.state.queue = []
+            self.state.save()
 
     # ---------- Matrix callbacks ----------
 
@@ -198,6 +207,11 @@ class Reader:
             joined = [r for r in self.client.rooms if r in ROOMS]
             LOG.info("first sync done; joined allowlisted rooms: %s; waiting for invites from %s",
                      ", ".join(joined) or "none yet", INVITER)
+        if time.monotonic() - self.last_prune > 3600:
+            self.last_prune = time.monotonic()
+            pruned = inbox.prune()
+            if pruned:
+                LOG.info("pruned %d inbox message(s) older than %.0fh", pruned, inbox.RETENTION_HOURS)
         HEALTH_FILE.write_text(str(int(time.time())))
         self.state.watermark_ms = max(self.state.watermark_ms or 0, int(time.time() * 1000) - 5000)
         self.state.save()
@@ -224,14 +238,19 @@ class Reader:
             "event_id": event.event_id,
             "body": body,
         }
-        self.state.queue.append({"queued_at": time.time(), "payload": payload})
-        dropped = len(self.state.queue) - QUEUE_MAX
-        if dropped > 0:
-            LOG.warning("queue full; dropping %d oldest message(s)", dropped)
-            del self.state.queue[:dropped]
+        # Pull mode: always store in the PVC inbox (read with `security-inbox read`).
+        seq = inbox.append(payload)
+        LOG.info("stored %s (inbox seq %d) from %s in %s (%s)",
+                 event.event_id, seq, event.sender, room.room_id, payload["room_name"])
+        # Push mode: only when a real webhook secret is configured.
+        if forwarding_configured():
+            self.state.queue.append({"queued_at": time.time(), "payload": payload})
+            dropped = len(self.state.queue) - QUEUE_MAX
+            if dropped > 0:
+                LOG.warning("webhook queue full; dropping %d oldest message(s)", dropped)
+                del self.state.queue[:dropped]
+            self.wake.set()
         self.state.save()
-        LOG.info("queued %s from %s in %s (%s)", event.event_id, event.sender, room.room_id, payload["room_name"])
-        self.wake.set()
 
     async def forward_loop(self):
         backoff = 1.0
@@ -243,12 +262,9 @@ class Reader:
                     self.wake.clear()
                     await self.wake.wait()
                     continue
-                if not forwarding_configured():
-                    if time.monotonic() - self.last_secret_warning > 600:
-                        self.last_secret_warning = time.monotonic()
-                        LOG.warning("WEBHOOK_SECRET is unset or still the placeholder: holding %d message(s); "
-                                    "set it in the SOPS secret and restart", len(self.state.queue))
-                    await asyncio.sleep(60)
+                if not forwarding_configured():  # pull mode only; never reached in practice
+                    self.state.queue.clear()
+                    self.state.save()
                     continue
                 item = self.state.queue[0]
                 event_id = item["payload"]["event_id"]
@@ -300,7 +316,7 @@ class Reader:
             sys.exit(f"whoami mismatch or login failure: {type(whoami).__name__}")
         LOG.info("logged in as %s device %s; rooms allowlisted: %s; forwarding %s",
                  USER_ID, DEVICE_ID, ", ".join(sorted(ROOMS)),
-                 "enabled" if forwarding_configured() else "ON HOLD (webhook secret not set)")
+                 "enabled" if forwarding_configured() else "off (pull mode: security-inbox read)")
         if client.should_upload_keys:
             response = await client.keys_upload()
             LOG.info("device keys upload -> %s", type(response).__name__)

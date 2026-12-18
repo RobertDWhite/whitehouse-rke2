@@ -22,18 +22,32 @@ each one to the Grok Bot "Security Bot" webhook routine for triage.
 - Skips its own events and anything sent before it first started. On a
   restart it catches up on messages that arrived while it was down (at most
   `CATCHUP_MAX_SECONDS`, 1 h by default). `event_id` dedupe stops replays.
-- Webhook payload: `{room_id, room_name, sender, timestamp_ms, event_id, body}`,
+- **Pull mode (default):** every new message is appended to `/data/inbox.jsonl`
+  on the PVC and kept for 7 days (`INBOX_RETENTION_HOURS`, default 168), whether
+  or not it has been read. Read it from inside the pod:
+
+  ```sh
+  kubectl -n matrix exec deploy/security-reader -c reader -- security-inbox read    # unread as JSON, then advance cursor
+  kubectl -n matrix exec deploy/security-reader -c reader -- security-inbox peek    # unread, cursor unchanged
+  kubectl -n matrix exec deploy/security-reader -c reader -- security-inbox ack 42  # advance cursor to seq 42
+  kubectl -n matrix exec deploy/security-reader -c reader -- security-inbox replay 72  # last 72 h, cursor unchanged
+  kubectl -n matrix exec deploy/security-reader -c reader -- security-inbox status
+  ```
+
+  Each message has these fields: `seq, room_id, room_name, sender, timestamp_ms, event_id, body`.
+- **Push mode (optional):** only when `WEBHOOK_SECRET` is set to a real value.
+  Webhook payload: `{room_id, room_name, sender, timestamp_ms, event_id, body}`,
   with `Authorization: Bearer $WEBHOOK_SECRET`. Network errors, 5xx, 408, 429 and
   401/403 retry with exponential backoff (1 s to 5 min, and `Retry-After` is honoured).
   Other 4xx responses drop the message. The queue holds at most 1000 messages for 24 h.
-- While `WEBHOOK_SECRET` is still `REPLACE_WITH_...`, the bot keeps decrypting and
-  queues messages without forwarding them. It logs a warning every 10 min.
+- While `WEBHOOK_SECRET` is unset or still `REPLACE_WITH_...`, the bot doesn't
+  forward anything. It runs in pull mode only.
 - Logs event IDs, rooms, senders and HTTP status codes. It never logs message
   bodies or tokens.
 
 ## Files
 
-- `image/`: Dockerfile, `reader.py` and pinned requirements. Built as
+- `image/`: Dockerfile, `reader.py`, `inbox.py` (pull-mode inbox and the `security-inbox` CLI) and pinned requirements. Built as
   `registry.internal.white.fm/matrix-security-reader:<ver>` and pinned by digest
   in `../kustomization.yaml`.
 - `security-reader-secret.sops.yaml`: Secret `matrix-security-reader`
