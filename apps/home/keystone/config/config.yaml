@@ -1,9 +1,9 @@
-# Keystone v0.1.7. Keys left out take upstream defaults (config.example.yaml at the tag).
+# Keystone v0.1.15. Keys left out take upstream defaults (config.example.yaml at the tag).
 state_dir: /data/state
 log_level: INFO
 
 controller:
-  host: 10.100.5.10                 # UNVR Pro (Protect 7.3.74)
+  host: 10.100.5.10                 # UNVR Pro (Protect 7.4.118)
   trusted_peers: []
   control_port: 7442
   search_port: 7443
@@ -20,14 +20,20 @@ device:
   password: ubnt
   sync_postgres_password: true
   advertise_ip: 10.99.5.61          # keystone-lb; otherwise Keystone advertises the pod IP
+  # Protect 7.4.118+ only talks to Ubiquiti-OUI MACs (bit 0x02 ignored, so these are the
+  # locally administered form). Changing a MAC here clears Keystone's adoption state on the
+  # next start; then re-send discovery and adopt again (README.md).
+  mac: E638832BF365
 
 # Virtual UP AI PORT X (up to 10 HD cameras) for the G3s without on-camera AI.
-# PQ exception (accepted 2026-12-05): the image pulls Protect's restream over RTSPS
-# (7441, classical X25519 TLS; patched from plain 7447), and Protect's FLV ingest on
+# PQ exception (accepted 2026-12-05): restream_tls pulls Protect's restream over RTSPS
+# (7441, classical X25519 TLS) instead of plain RTSP 7447, and Protect's FLV ingest on
 # 7550 is plain TCP unless Protect asks for TLS. See README.md.
 aiport:
   enabled: true
+  restream_tls: true
   hostname: keystone-aiport
+  mac: AE8BA91E2AA2                 # Ubiquiti OUI, locally administered (see device.mac)
   mgmt_port: 443                    # Protect hardcodes 443 for AI Port adoption
   detector_variant: yolox_m
   detector_threads: 4

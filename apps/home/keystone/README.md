@@ -4,9 +4,9 @@
 **AI Key**: Protect adopts it under UniFi Devices and sends it events. It provides
 plain-English and photo search (Find Anything, local CLIP), event descriptions,
 native face recognition, and license-plate recognition. Image:
-`images/keystone-aio-pq` (upstream v0.1.7 with PostgreSQL 18).
+`images/keystone-aio-pq` (upstream v0.1.15 with PostgreSQL 18).
 
-- Protect: UNVR Pro at 10.100.5.10 (Protect 7.3.74)
+- Protect: UNVR Pro at 10.100.5.10 (Protect 7.4.118)
 - Keystone address: `keystone-lb` 10.99.5.61 (MetalLB `cluster-only-pool`, Local)
 - Dashboard: https://keystone.internal.white.fm (LAN/tailnet only; no login)
 - Captions: `qwen-flash` (qwen3.6-35b-a3b, thinking off) over the mesh
@@ -26,7 +26,7 @@ native face recognition, and license-plate recognition. Image:
 | Model downloads (Hugging Face, GitHub CDN) | TLS | X25519MLKEM768 where offered; github.com itself has no ML-KEM, so its redirects fall back to X25519 |
 | UDP 10001 discovery | plaintext by protocol | none (MAC/IP/model only, adoption-time) |
 | Protect → Keystone 443 (AI Port adoption API) | TLS, Python ssl on OpenSSL 3.5 | X25519MLKEM768 preferred |
-| AI Port camera pull, Keystone ← Protect RTSPS 7441 | TLS (image patch; upstream uses plain RTSP 7447) | **X25519 only**: Protect's RTSP server offers no ML-KEM |
+| AI Port camera pull, Keystone ← Protect RTSPS 7441 | TLS (`aiport.restream_tls`; default is plain RTSP 7447) | **X25519 only**: Protect's RTSP server offers no ML-KEM |
 | AI Port video and detections, Keystone → Protect FLV 7550 | plain TCP unless Protect asks for TLS | **none** |
 
 Certificates are still RSA/ECDSA (Protect pins and checks them). Key exchange is what
@@ -34,7 +34,7 @@ protects recorded traffic from later decryption.
 
 **AI Port (PQ exception, accepted 2026-12-05).** The virtual UP AI PORT X gives the G3
 cameras smart detections (person, vehicle, animal, package, smart audio, faces, plates).
-Protect has no post-quantum option on these paths. `images/keystone-aio-pq/patches/aiport_rtsps.py`
+Protect has no post-quantum option on these paths. `aiport.restream_tls: true`
 moves the camera pull from plain RTSP 7447 to RTSPS 7441 (same stream token, classical
 TLS). The relay back to Protect's 7550 stays plain TCP unless Protect requests TLS. Pair
 cameras in Protect → UniFi Devices → keystone-aiport (capacity: 10 HD cameras).
@@ -76,7 +76,23 @@ UNVR is on another VLAN. Use Keystone's unicast announce:
    `ubnt`/`ubnt` login, and Keystone syncs the new password into PostgreSQL.
 
 After adoption Keystone reconnects over TCP; discovery isn't needed again unless the
-PVC is lost.
+PVC is lost or the device MACs change.
+
+### Protect 7.4.118+: Ubiquiti-prefixed MACs
+
+Protect 7.4.118 (auto-updated on the UNVR 2026-12-16) refuses AI Key and AI Port
+connections whose MAC lacks a Ubiquiti OUI. It drops the control and AI Port sockets
+with `close_code=1006` and the Find Anything socket with 4403. Keystone 0.1.14+ generates
+Ubiquiti MACs, but an install adopted earlier keeps its old MAC until reset
+([upstream notes](https://keystone.armstr.ng/docs/troubleshooting/#protect-7-4-118-mac)):
+
+1. `device.mac` and `aiport.mac` are pinned to Ubiquiti-OUI MACs in `config/config.yaml`.
+   Keystone clears the stale adoption state itself when a configured MAC changes
+   (models, faces, history, search index and TLS pins are kept). Pinning also keeps the
+   identity if the PVC is ever lost.
+2. Re-send discovery with the sweep above, then adopt the new "keystone" and
+   "keystone-aiport" in Protect → UniFi Devices, re-pair the AI Port cameras, and remove
+   the old offline cards.
 
 ## Operations
 
