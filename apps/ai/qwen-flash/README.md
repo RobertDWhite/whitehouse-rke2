@@ -36,3 +36,14 @@ Git-managed clients select `qwen4-35b-a3b`: OpenCode, App Store Reviews, Congres
 Back to stock Qwen4: point the model path and `DIR` at `/hf/qwen4/Qwen4-35B-A3B-NVFP4-2dcbb0b` and restore the hub download in the init container.
 
 Rollback to Qwen3.6: the Qwen3.6 checkpoint (`/hf/benchmark`) and its local image (`registry.internal.white.fm/qwen38-flash-dgx:v0.31-1139abf`, `imagePullPolicy: Never`) are still on node-10. Revert this directory's deployment from Git history; the client renames can stay if `qwen4-35b-a3b` is added as an alias to the old `--served-model-name`, or revert them in the same change. Graphiti and brain go back by pointing them at the Ollama router and `qwen3.8:27b`.
+
+## In-house build (2026-12-17)
+
+qwen-5090 serves `/hf/qwen4/Qwen4-35B-A3B-NVFP4-inhouse-c93e56b8`, built in-cluster from the official `Qwen/Qwen4-35B-A3B` BF16 weights at `c93e56b88723044caa5fb44d752795e41f7a0cc8`, which include Qwen's Dec 8 MTP update. No third-party weights are involved:
+
+- **Refusal directions:** measured on the official weights (rank 2, thinking off/on, layers 8–33, strength 1.5). They overlap OpenUncensored's published subspace by 0.93–0.96.
+- **Quantization:** quantized tensor by tensor with NVIDIA ModelOpt 0.49 (`NVFP4QTensor`/`MXFP8QTensor`) into the same `modelopt_mixed` layout as before.
+- **Checks:** every untouched tensor is byte-identical to Qwen's BF16, and the layout and quantization config match the previous checkpoint exactly.
+- **Scores on the GB10:** refusals 0/20 (thinking off) and 2/20 (thinking on, thinking-cap hits); reasoning 7/8 counting the last JSON answer; API checks 4/4.
+
+The same folder is staged on node-10 for qwen-flash. Rollback: point the model path and `DIR` back at `/hf/qwen4/Qwen4-35B-A3B-NVFP4-uncensored-2dcbb0b`; the old folder is still there.
