@@ -26,11 +26,19 @@ labels and HELP strings match the original exporter on the primary Mac so
 the "AI Code Assistants" (claude-code-obs) and "Claude Code (Solo)"
 (claude-code-only) dashboards sum across hosts unchanged.
 
+History: transcripts get pruned (Claude's cleanupPeriodDays) or deleted, so
+daily token/cost/session/message rollups are kept in
+~/.local/share/claude-stats-exporter/daily-rollups.json (counts only, no
+content) and merged with each live scan; totals never drop when old
+transcripts disappear. See "history" below.
+
 Install with scripts/install-claude-stats-exporter.sh (launchd, stdlib only,
-runs under the system /usr/bin/python3).
+runs under the system /usr/bin/python3). Test: python3 test_claude_stats_exporter.py
 """
 
 import argparse
+import copy
+import fcntl
 import glob
 import shutil
 import subprocess
@@ -166,7 +174,7 @@ def iter_jsonl(path):
 # T3 Code attribution (a subset of the per-tool totals, never added to them)
 # ----------------------------------------------------------------------------
 def t3_stats():
-    return {k: Counter() for k in ("sessions", "messages", "tokens", "cost", "daily_tokens")}
+    return {k: Counter() for k in ("sessions", "messages", "tokens", "cost", "daily_tokens", "rollup")}
 
 
 def t3_add(t3, provider, day, sessions=0, msgs=0, tokens=0, cost=0.0):
@@ -176,6 +184,11 @@ def t3_add(t3, provider, day, sessions=0, msgs=0, tokens=0, cost=0.0):
     t3["cost"][provider] += cost
     if day and tokens:
         t3["daily_tokens"][(provider, day)] += tokens
+    if day:
+        for metric, v in (("t3_sessions", sessions), ("t3_messages", msgs),
+                          ("t3_tokens", tokens), ("t3_cost", cost)):
+            if v:
+                t3["rollup"][(metric, provider, day)] += v
 
 
 # ----------------------------------------------------------------------------
@@ -199,6 +212,7 @@ def scan_claude():
     total_tool_calls = 0
     cost_by_model = Counter()
     t3 = t3_stats()
+    R = Counter()                       # (metric, label, day) -> value, see HISTORY
 
     # Recursive: sub-agent (Task/Agent tool) transcripts live in
     # projects/<proj>/<session>/subagents/agent-*.jsonl under the parent's
@@ -244,6 +258,7 @@ def scan_claude():
                 proj[pl]["messages"] += 1
                 if day:
                     daily[day]["messages"] += 1
+                    R[("messages", "", day)] += 1
                 if s["t3"]:
                     t3_add(t3, "claude", day, msgs=1)
                 continue
@@ -258,6 +273,7 @@ def scan_claude():
                 proj[pl]["messages"] += 1
                 if day:
                     daily[day]["messages"] += 1
+                    R[("messages", "", day)] += 1
                 usage = msg.get("usage") or {}
                 inp = usage.get("input_tokens", 0) or 0
                 out = usage.get("output_tokens", 0) or 0
@@ -270,6 +286,10 @@ def scan_claude():
                 mt["cache_create"] += cw
                 if day:
                     daily_model_tokens[day][model] += inp + out + cr + cw
+                    for metric, v in (("model_input", inp), ("model_output", out),
+                                      ("model_cache_read", cr), ("model_cache_create", cw)):
+                        if v:
+                            R[(metric, model, day)] += v
                 price = claude_price(model)
                 c = 0.0
                 if price:
@@ -281,6 +301,7 @@ def scan_claude():
                     cost_by_model[model] += c
                     if day:
                         daily_cost[day] += c
+                        R[("cost", model, day)] += c
                 if s["t3"]:
                     t3_add(t3, "claude", day, msgs=1, tokens=inp + out + cr + cw, cost=c)
             if isinstance(content, list):
@@ -298,6 +319,7 @@ def scan_claude():
                     proj[pl]["tool_calls"] += 1
                     if day:
                         daily[day]["tool_calls"] += 1
+                        R[("tool_calls", "", day)] += 1
                     if name == "Skill" and isinstance(inp_, dict) and inp_.get("skill"):
                         skill_usage[inp_["skill"]] += 1
                     fp = inp_.get("file_path") if isinstance(inp_, dict) else None
@@ -318,6 +340,7 @@ def scan_claude():
         if s["first"]:
             hour_sessions[local_hour(s["first"])] += 1
             daily[local_date(s["first"])]["sessions"] += 1
+            R[("sessions", "", local_date(s["first"]))] += 1
             if s["last"]:
                 longest_dur = max(longest_dur, (s["last"] - s["first"]).total_seconds())
         longest_msgs = max(longest_msgs, s["messages"])
@@ -345,6 +368,7 @@ def scan_claude():
         "longest_msgs": longest_msgs,
         "longest_dur": longest_dur,
         "t3": t3,
+        "rollup": R + t3["rollup"],
     }
 
 
@@ -409,7 +433,7 @@ def iter_rollout(path, zstd):
             yield rec
         return
     out = subprocess.run([zstd, "-dcq", path], stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL, timeout=60).stdout
+                         stderr=subprocess.DEVNULL, timeout=300).stdout
     for line in out.decode("utf-8", "replace").splitlines():
         line = line.strip()
         if line:
@@ -490,6 +514,7 @@ def scan_codex():
     tool_usage = Counter()
     cost = 0.0
     t3 = t3_stats()
+    R = Counter()
     files = Counter()
     zstd = zstd_bin()
 
@@ -509,7 +534,16 @@ def scan_codex():
         if hit and hit[0] == sig:
             r = hit[1]
         else:
-            r = parse_rollout(path, zstd)
+            try:
+                r = parse_rollout(path, zstd)
+            except (OSError, subprocess.SubprocessError) as e:
+                # e.g. zstd starved at Background QoS: skip this file for this
+                # scan (uncached, so it is retried) instead of failing them all;
+                # days already in the history keep their values meanwhile.
+                sys.stderr.write("[claude-stats-exporter] codex rollout skipped: %s: %r\n"
+                                 % (os.path.basename(path), e))
+                files["failed"] += 1
+                continue
             CODEX_CACHE[path] = (sig, r)
         files["archived" if "/archived_sessions/" in path else "live"] += 1
         files["zst" if path.endswith(".zst") else "jsonl"] += 1
@@ -550,6 +584,15 @@ def scan_codex():
             daily_messages[d] += msgs
             daily_tool_calls[d] += tools
             hour_sessions["%02d" % local_hour(start)] += 1
+            for metric, label, v in (
+                    ("sessions", "", 1), ("tokens", "", tokens), ("messages", "", msgs),
+                    ("tool_calls", "", tools), ("cost", "", session_cost),
+                    ("source_sessions", src, 1), ("source_tokens", src, tokens),
+                    ("acct_sessions", a, 1), ("acct_tokens", a, tokens),
+                    ("acct_messages", a, msgs), ("acct_tool_calls", a, tools),
+                    ("acct_cost", a, session_cost)):
+                if v:
+                    R[(metric, label, d)] += v
 
     return {
         "sessions": total_sessions, "tokens": total_tokens, "messages": total_messages,
@@ -558,7 +601,7 @@ def scan_codex():
         "proj_tokens": proj_tokens, "daily_sessions": daily_sessions, "daily_tokens": daily_tokens,
         "daily_messages": daily_messages, "daily_tool_calls": daily_tool_calls,
         "hour_sessions": hour_sessions, "tool_usage": tool_usage, "cost": cost,
-        "files": files, "t3": t3,
+        "files": files, "t3": t3, "rollup": R + t3["rollup"],
     }
 
 
@@ -581,6 +624,7 @@ def scan_cowork():
     proj_sessions = Counter()
     daily = Counter()
     hourly = Counter()
+    R = Counter()
     for path in glob.glob(os.path.join(COWORK_DIR, "**", "local_*.json"), recursive=True):
         try:
             with open(path) as fh:
@@ -601,9 +645,11 @@ def scan_cowork():
         if created:
             daily[local_date(created)] += 1
             hourly["%02d" % local_hour(created)] += 1
+            R[("sessions", "", local_date(created))] += 1
+            R[("model_sessions", s.get("model") or "unknown", local_date(created))] += 1
     return {"sessions": sessions, "projects": len(projects), "active": active,
             "by_model": by_model, "proj_sessions": proj_sessions, "daily": daily,
-            "hourly": hourly, "project_names": projects}
+            "hourly": hourly, "project_names": projects, "rollup": R}
 
 
 # ----------------------------------------------------------------------------
@@ -617,11 +663,14 @@ def agent_stats():
         "daily_sessions": Counter(), "daily_messages": Counter(),
         "daily_tool_calls": Counter(), "daily_tokens": Counter(),
         "hour_sessions": Counter(), "tool_usage": Counter(), "projects": set(),
-        "t3": t3_stats(),
+        "t3": t3_stats(), "rollup": Counter(),
     }
 
 
-def add_session(st, start, cwd, source, model, tokens, msgs, tools, cost=0.0):
+def add_session(st, start, cwd, source, model, tokens, msgs, tools, cost=0.0, model_tokens=None):
+    """model_tokens: {model: tokens} for the per-model token split, dated by
+    the session start like everything else here (only the history uses it;
+    the live by_model_tokens totals are filled by the callers)."""
     pl = project_label(cwd)
     st["sessions"] += 1
     st["messages"] += msgs
@@ -640,6 +689,16 @@ def add_session(st, start, cwd, source, model, tokens, msgs, tools, cost=0.0):
         st["daily_tool_calls"][d] += tools
         st["daily_tokens"][d] += tokens
         st["hour_sessions"]["%02d" % local_hour(start)] += 1
+        R = st["rollup"]
+        for metric, label, v in (
+                ("sessions", "", 1), ("messages", "", msgs), ("tool_calls", "", tools),
+                ("tokens", "", tokens), ("cost", "", cost),
+                ("source_sessions", source, 1), ("model_sessions", model or "unknown", 1)):
+            if v:
+                R[(metric, label, d)] += v
+        for m, v in (model_tokens or {}).items():
+            if v:
+                R[("model_tokens", m, d)] += v
 
 
 def load_json(path):
@@ -666,8 +725,10 @@ def scan_grok():
             if rec.get("type") == "tool_started":
                 tools += 1
                 st["tool_usage"][rec.get("tool_name") or "unknown"] += 1
+        model_tokens = {}
         for model, mu in (usage.get("modelUsage") or {}).items():
-            st["by_model_tokens"][model] += mu.get("totalTokens", 0) or 0
+            model_tokens[model] = mu.get("totalTokens", 0) or 0
+            st["by_model_tokens"][model] += model_tokens[model]
         source = "t3" if str(summ.get("request_id") or "").startswith("t3-") else "cli"
         cwd = (summ.get("info") or {}).get("cwd") or ""
         # xAI bills in "USD ticks" (1e-10 USD).
@@ -676,10 +737,11 @@ def scan_grok():
         tokens = usage.get("totalTokens", 0) or 0
         add_session(st, start, cwd, source,
                     usage.get("primaryModelId") or summ.get("current_model_id"),
-                    tokens, msgs, tools, cost)
+                    tokens, msgs, tools, cost, model_tokens)
         if source == "t3":
             t3_add(st["t3"], "grok", local_date(start) if start else None,
                    sessions=1, msgs=msgs, tokens=tokens, cost=cost)
+    st["rollup"].update(st["t3"]["rollup"])
     return st
 
 
@@ -700,11 +762,13 @@ def scan_opencode():
                 " WHERE json_extract(data, '$.type') = 'tool'"):
             tools[sid] += 1
             st["tool_usage"][tool or "unknown"] += 1
-        for model, provider, n in db.execute(
-                "SELECT json_extract(data, '$.modelID'), json_extract(data, '$.providerID'),"
+        model_tokens = defaultdict(Counter)
+        for sid, model, provider, n in db.execute(
+                "SELECT session_id, json_extract(data, '$.modelID'), json_extract(data, '$.providerID'),"
                 " sum(json_extract(data, '$.tokens.total')) FROM message"
-                " WHERE json_extract(data, '$.role') = 'assistant' GROUP BY 1, 2"):
+                " WHERE json_extract(data, '$.role') = 'assistant' GROUP BY 1, 2, 3"):
             st["by_model_tokens"]["%s/%s" % (provider, model)] += n or 0
+            model_tokens[sid]["%s/%s" % (provider, model)] += n or 0
         for sid, cwd, agent, model, cost, tokens, created in db.execute(
                 "SELECT id, directory, agent, model, cost,"
                 " tokens_input + tokens_output + tokens_reasoning + tokens_cache_read + tokens_cache_write,"
@@ -715,9 +779,207 @@ def scan_opencode():
             except ValueError:
                 pass
             add_session(st, parse_ts(created), cwd, agent or "unknown", model,
-                        tokens or 0, msgs[sid], tools[sid], cost or 0.0)
+                        tokens or 0, msgs[sid], tools[sid], cost or 0.0, model_tokens.get(sid))
     finally:
         db.close()
+    return st
+
+
+# ----------------------------------------------------------------------------
+# history: durable daily rollups
+# ----------------------------------------------------------------------------
+# Every number above is recomputed from what is on disk, but Claude Code prunes
+# transcripts after cleanupPeriodDays and Codex/Grok sessions can be deleted.
+# So each scanner also returns a "rollup" Counter {(metric, label, day): value}
+# -- counts, tokens and cost only, no content -- and collect() merges it into
+# a state file (STATE_FILE):
+#
+#   merged[key] = max(persisted[key], live[key])
+#
+# A day's numbers only grow while its transcripts exist (new or longer
+# sessions) and only shrink when files are pruned, so max() keeps pruned days
+# and tracks active ones. What is exported is the live scan plus
+# delta = merged - live (always >= 0): a key with live data counts once, at
+# its live value, and never as live + persisted. Undated records (no
+# timestamp) stay live-only. Per-project, per-tool-name and per-file
+# breakdowns are not persisted.
+#
+# The file is written atomically (temp file + fsync + rename, previous version
+# kept as .bak) under an flock, so a crash or a concurrent --once run can't
+# corrupt it. A corrupt file is moved aside (.corrupt-<ts>) and the .bak, if
+# good, is used instead.
+
+HISTORY_VERSION = 1
+STATE_DIR = os.environ.get("CLAUDE_STATS_STATE_DIR") or os.path.join(
+    HOME, ".local", "share", "claude-stats-exporter")
+STATE_FILE = os.path.join(STATE_DIR, "daily-rollups.json")
+HISTORY_SOURCES = ("claude", "codex", "cowork", "grok", "opencode")
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+TOKEN_METRICS = {"tokens", "model_input", "model_output", "model_cache_read", "model_cache_create"}
+
+
+def _num(v):
+    """Round floats (cost) so float noise between scans never reads as growth."""
+    if isinstance(v, float):
+        v = round(v, 6)
+        return int(v) if v == int(v) else v
+    return v
+
+
+def _parse_history(path):
+    """-> {source: {(metric, label, day): value}}; raises on an unusable file."""
+    with open(path) as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict) or not isinstance(data.get("sources"), dict):
+        raise ValueError("no sources")
+    if data.get("version") != HISTORY_VERSION:
+        raise ValueError("unsupported version %r" % data.get("version"))
+    out = {}
+    for src, metrics in data["sources"].items():
+        flat = out.setdefault(src, {})
+        for metric, labels in (metrics or {}).items():
+            for label, days in (labels or {}).items():
+                for day, v in (days or {}).items():
+                    if (DAY_RE.match(str(day)) and isinstance(v, (int, float))
+                            and not isinstance(v, bool) and v > 0 and v == v):
+                        flat[(metric, label, day)] = _num(v)
+    return out
+
+
+def load_history(path):
+    """-> (history, status). Never raises: a missing file is "new"; a corrupt
+    one is moved aside and the .bak (previous good version) used instead."""
+    if not os.path.exists(path) and not os.path.exists(path + ".bak"):
+        return {}, "new"
+    try:
+        return _parse_history(path), "ok"
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        sys.stderr.write("[claude-stats-exporter] history %s unreadable: %r\n" % (path, e))
+    if os.path.exists(path):
+        try:
+            os.replace(path, "%s.corrupt-%d" % (path, int(time.time())))
+        except OSError:
+            pass
+    try:
+        return _parse_history(path + ".bak"), "restored"
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}, "corrupt"
+
+
+def save_history(path, hist):
+    tree = {}
+    for src in sorted(hist):
+        for (metric, label, day), v in hist[src].items():
+            tree.setdefault(src, {}).setdefault(metric, {}).setdefault(label, {})[day] = v
+    body = json.dumps({"version": HISTORY_VERSION,
+                       "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                       "host": os.uname().nodename,
+                       "sources": tree}, sort_keys=True, separators=(",", ":"))
+    d = os.path.dirname(path)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        fh.write(body)
+        fh.flush()
+        os.fsync(fh.fileno())
+    if os.path.exists(path):                # keep the previous version as .bak
+        try:
+            os.link(path, tmp + ".bak")
+            os.replace(tmp + ".bak", path + ".bak")
+        except OSError:
+            pass
+    os.replace(tmp, path)
+    try:
+        dfd = os.open(d, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def merge_history(live, path=None):
+    """live: {source: Counter{(metric, label, day): value}}.
+    -> (deltas {source: {key: merged - live}}, info) and persists merged."""
+    path = path or STATE_FILE
+    info = {"ok": True, "status": "", "days": Counter(), "first": {}, "last": {}}
+    lock = None
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        lock = open(path + ".lock", "a")
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    except OSError as e:
+        sys.stderr.write("[claude-stats-exporter] history lock failed: %r\n" % (e,))
+    try:
+        persisted, info["status"] = load_history(path)
+        if info["status"] == "corrupt":
+            info["ok"] = False
+        merged, deltas = {}, {}
+        for src in set(live) | set(persisted):
+            L, P = live.get(src) or {}, persisted.get(src) or {}
+            M, D = {}, {}
+            for k in set(L) | set(P):
+                lv = _num(L.get(k, 0))
+                m = max(lv, P.get(k, 0))
+                if m > 0:
+                    M[k] = m
+                if m > lv:
+                    D[k] = m - lv
+            merged[src], deltas[src] = M, D
+            days = sorted({k[2] for k in M})
+            if days:
+                info["days"][src] = len(days)
+                info["first"][src], info["last"][src] = days[0], days[-1]
+        if merged != persisted or info["status"] != "ok":
+            try:
+                save_history(path, merged)
+            except OSError as e:
+                sys.stderr.write("[claude-stats-exporter] history save failed: %r\n" % (e,))
+                info["ok"] = False
+        return deltas, info
+    finally:
+        if lock:
+            lock.close()
+
+
+def apply_history(src, st, delta):
+    """Add the preserved (pruned) part of history onto a deep copy of a
+    source's live scan result, in every family that the rollup covers."""
+    st = copy.deepcopy(st)
+    for (metric, label, day), d in delta.items():
+        if metric.startswith("t3_"):
+            k = metric[3:]
+            st["t3"][k][label] += d
+            if k == "tokens":
+                st["t3"]["daily_tokens"][(label, day)] += d
+        elif src == "claude":
+            if metric in ("sessions", "messages", "tool_calls"):
+                st[metric] += d
+                st["daily"][day][metric] += d
+            elif metric.startswith("model_"):
+                st["model_tokens"][label][metric[len("model_"):]] += d
+                st["tokens"] += d
+                st["daily_model_tokens"][day][label] += d
+            elif metric == "cost":
+                st["cost_by_model"][label] += d
+                st["cost"] += d
+                st["daily_cost"][day] += d
+        elif src == "cowork":
+            if metric == "sessions":
+                st["sessions"] += d
+                st["daily"][day] += d
+            elif metric == "model_sessions":
+                st["by_model"][label] += d
+        else:                               # codex, grok, opencode
+            if metric in ("sessions", "messages", "tool_calls", "tokens"):
+                st[metric] += d
+                st["daily_" + metric][day] += d
+            elif metric == "cost":
+                st["cost"] += d
+            elif metric in ("source_sessions", "source_tokens", "model_sessions", "model_tokens"):
+                st["by_" + metric][label] += d
+            elif metric.startswith("acct_"):
+                st["by_account"][metric[len("acct_"):]][label] += d
     return st
 
 
@@ -791,7 +1053,7 @@ def render_agent(o, prefix, name, st, source_label):
         o.sample(prefix + "_hour_sessions", st["hour_sessions"][h], hour=h)
 
 
-def render(cl, cache, cx, cw, gk, oc, up):
+def render(cl, cache, cx, cw, gk, oc, up, hist=None):
     o = Out()
 
     # --- claude_stats_* : from stats-cache.json when present, else the JSONL scan
@@ -1051,7 +1313,7 @@ def render(cl, cache, cx, cw, gk, oc, up):
             if p_ == prov:
                 o.sample("t3_daily_tokens", t["daily_tokens"][(p_, d)], provider=prov, date=d)
 
-    o.family("codex_rollout_files", "Codex rollout files scanned, by kind (live/archived, jsonl/zst, zst_skipped)")
+    o.family("codex_rollout_files", "Codex rollout files scanned, by kind (live/archived, jsonl/zst, zst_skipped, failed)")
     for k, n in sorted(cx["files"].items()):
         o.sample("codex_rollout_files", n, kind=k)
 
@@ -1063,6 +1325,20 @@ def render(cl, cache, cx, cw, gk, oc, up):
     o.family("claude_stats_exporter_source_up", "1 if the source's last scan succeeded (0 = serving its last good data)")
     for name, ok in sorted(up.items()):
         o.sample("claude_stats_exporter_source_up", 1 if ok else 0, source=name)
+    if hist is not None:
+        info = hist["info"]
+        o.family("claude_stats_exporter_history_ok",
+                 "1 if the daily-rollup history file loaded and saved cleanly")
+        o.sample("claude_stats_exporter_history_ok", 1 if info["ok"] else 0)
+        o.family("claude_stats_exporter_history_days", "Days held in the daily-rollup history, by source")
+        for src in HISTORY_SOURCES:
+            o.sample("claude_stats_exporter_history_days", info["days"].get(src, 0), source=src)
+        o.family("claude_stats_exporter_history_preserved_tokens",
+                 "Tokens exported from history only (transcripts pruned), by source")
+        for src in HISTORY_SOURCES:
+            o.sample("claude_stats_exporter_history_preserved_tokens",
+                     sum(v for k, v in hist["deltas"].get(src, {}).items() if k[0] in TOKEN_METRICS),
+                     source=src)
     return o.text()
 
 
@@ -1083,18 +1359,35 @@ def scan(name, fn, up):
     return LAST_GOOD[name]
 
 
+HISTORY = {"enabled": True, "path": None}
+
+
 def collect():
     t0 = time.time()
     up = {}
-    cl = dict(scan("claude", scan_claude, up))
+    res = {
+        "claude": scan("claude", scan_claude, up),
+        "codex": scan("codex", scan_codex, up),
+        "cowork": scan("cowork", scan_cowork, up),
+        "grok": scan("grok", scan_grok, up),
+        "opencode": scan("opencode", scan_opencode, up),
+    }
     cache = load_stats_cache()
-    cx = scan("codex", scan_codex, up)
-    cw = scan("cowork", scan_cowork, up)
-    gk = scan("grok", scan_grok, up)
-    oc = scan("opencode", scan_opencode, up)
+    hist = None
+    if HISTORY["enabled"]:
+        try:
+            deltas, info = merge_history({k: v["rollup"] for k, v in res.items()}, HISTORY["path"])
+            for src, d in deltas.items():
+                if d and src in res:
+                    res[src] = apply_history(src, res[src], d)   # copy: LAST_GOOD stays live
+            hist = {"deltas": deltas, "info": info}
+        except Exception as e:      # history must never take the live metrics down
+            sys.stderr.write("[claude-stats-exporter] history merge failed: %r\n" % (e,))
+            hist = {"deltas": {}, "info": {"ok": False, "days": Counter()}}
+    cl = dict(res["claude"])
     cl["_elapsed"] = time.time() - t0
     cl["_ts"] = time.time()
-    return render(cl, cache, cx, cw, gk, oc, up)
+    return render(cl, cache, res["codex"], res["cowork"], res["grok"], res["opencode"], up, hist)
 
 
 # ----------------------------------------------------------------------------
@@ -1140,7 +1433,13 @@ def main():
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--interval", type=int, default=300, help="rescan interval in seconds")
     ap.add_argument("--once", action="store_true", help="print metrics to stdout and exit")
+    ap.add_argument("--state-file", default=STATE_FILE,
+                    help="daily-rollup history file (default: %(default)s)")
+    ap.add_argument("--no-history", action="store_true",
+                    help="export the live scan only; don't read or write the history file")
     args = ap.parse_args()
+    HISTORY["path"] = args.state_file
+    HISTORY["enabled"] = not args.no_history
     if args.once:
         sys.stdout.write(collect())
         return
