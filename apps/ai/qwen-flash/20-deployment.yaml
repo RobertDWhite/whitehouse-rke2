@@ -76,15 +76,15 @@ spec:
           # out of band. .complete marks a verified copy so restarts skip the hub.
           args:
             - |
-              # The uncensored checkpoint is built locally (no hub copy); rebuild it
-              # with benchmarks/2026-12-05-uncensored/uncensor_nvfp4.py if missing.
+              # The in-house checkpoint is built in-cluster from Qwen BF16 c93e56b8 (no hub copy);
+              # see the README "In-house build" section to rebuild it.
               [ -f "$DIR/.complete" ] && { echo "weights present"; exit 0; }
-              echo "missing $DIR; see benchmarks/2026-12-05-uncensored/RESULTS.md"; exit 1
+              echo "missing $DIR; see README.md (In-house build)"; exit 1
           env:
             - name: REV
-              value: 2dcbb0bfb2aa3144d979d588ed01c97732aa5bee
+              value: c93e56b88723044caa5fb44d752795e41f7a0cc8
             - name: DIR
-              value: /hf/qwen4/Qwen4-35B-A3B-NVFP4-uncensored-2dcbb0b
+              value: /hf/qwen4/Qwen4-35B-A3B-NVFP4-inhouse-c93e56b8
             - name: HF_HOME
               value: /hf/qwen4
             - name: HF_HUB_DISABLE_XET
@@ -104,7 +104,7 @@ spec:
         - name: vllm
           image: registry.internal.white.fm/vllm-openai:qwen4-arm64-cu132@sha256:d835af2c76ac370346ada7d8e8e61152fbf0a401b03f7732be3039fb49951d67
           args:
-            - /hf/qwen4/Qwen4-35B-A3B-NVFP4-uncensored-2dcbb0b
+            - /hf/qwen4/Qwen4-35B-A3B-NVFP4-inhouse-c93e56b8
             # The old names stay as aliases so clients keep working.
             - --served-model-name
             - qwen4-35b-a3b
