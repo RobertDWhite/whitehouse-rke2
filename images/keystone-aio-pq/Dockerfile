@@ -1,15 +1,15 @@
 # syntax=docker/dockerfile:1.29
 # Keystone all-in-one (virtual AI Key + Find Anything PostgreSQL), rebuilt from the
-# pinned upstream v0.1.7 commit with PostgreSQL 18 instead of 17. PostgreSQL 17 forces
+# pinned upstream v0.1.15 commit with PostgreSQL 18 instead of 17. PostgreSQL 17 forces
 # one ECDH curve (prime256v1) through ssl_ecdh_curve; 18's ssl_groups accepts the
 # hybrid post-quantum group, which Protect uses for Find Anything on TCP 5432.
-# Upstream's 0.1.7 keystone-aio image was also published without an amd64 build.
 
 FROM scratch AS src
-# seeARMS/keystone tag v0.1.7
-ADD https://github.com/seeARMS/keystone.git#05c5de70e377ec29c6b3874b0ec3a1b478966fbf /
+# seeARMS/keystone tag v0.1.15
+ADD https://github.com/seeARMS/keystone.git#77aa0e24b6909844ce8717140ebddfc526193de6 /
 
-FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+# Python 3.12 like upstream: onnxruntime has no wheels for newer minors (see renovate.json).
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # PGDG signing key: B97B 0AFC AA1A 47F0 44F2  44A0 7FCC 7D46 ACCC 4CF8
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
@@ -40,10 +40,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 COPY --from=src /pyproject.toml /LICENSE /NOTICE /README.md /config.example.yaml ./
 COPY --from=src /src/ ./src/
+COPY --from=src /packages/keystone-perception/NOTICE ./packages/keystone-perception/
+COPY --from=src /packages/keystone-perception/src/ ./packages/keystone-perception/src/
 COPY --from=src /docker/init-protect-db.sql /docker/aio-entrypoint.sh ./docker/
-COPY patches/aiport_rtsps.py /tmp/aiport_rtsps.py
-RUN python3 /tmp/aiport_rtsps.py src/keystone/aiport.py && rm /tmp/aiport_rtsps.py \
-    && pip install --no-cache-dir ".[mqtt]"
+RUN pip install --no-cache-dir ".[mqtt]"
 
 # The entrypoint starts PostgreSQL as `postgres -D "$PGDATA"`; this wrapper comes first
 # on PATH and pins the listener to X25519MLKEM768 over TLS 1.3. initdb and pg_ctl find
