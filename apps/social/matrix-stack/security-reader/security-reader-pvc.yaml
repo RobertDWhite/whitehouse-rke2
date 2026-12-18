@@ -1,0 +1,16 @@
+# Holds the matrix-nio crypto store (device keys, megolm sessions), the sync
+# token, and the reader's dedupe set + outbound webhook queue. Losing it means a
+# new device identity: re-run bots/cross-sign-bot.sh after it is recreated.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: security-reader-state
+  namespace: matrix
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 1Gi

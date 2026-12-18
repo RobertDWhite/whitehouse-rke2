@@ -1,0 +1,107 @@
+# Read-only E2EE reader for @security-bot:white.fm. See security-reader/README.md.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: security-reader
+  namespace: matrix
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: security-reader
+  namespace: matrix
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # RWO Longhorn volume; also never run two copies of one E2EE device
+  selector:
+    matchLabels:
+      app: security-reader
+  template:
+    metadata:
+      labels:
+        app: security-reader
+    spec:
+      serviceAccountName: security-reader
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-50]  # no storage workloads on node-50
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        fsGroup: 10000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reader
+          image: registry.internal.white.fm/matrix-security-reader
+          env:
+            - name: MATRIX_HOMESERVER
+              value: http://synapse.matrix.svc.cluster.local:8008
+            - name: MATRIX_USER_ID
+              value: "@security-bot:white.fm"
+            - name: MATRIX_ALLOWED_INVITER
+              value: "@robert:white.fm"
+            # Security, Actions (n8n-actions hookshot webhook). Invites to any other room are ignored.
+            - name: MATRIX_ROOMS
+              value: "!jwEzzWQBepIokbJtfX:white.fm,!M1cvqXFdX3lDS3ZRO-avHnZSYF5-NWjWDBcAqb8Q6HM"
+            - name: STATE_DIR
+              value: /data
+            - name: MATRIX_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef: {name: matrix-security-reader, key: MATRIX_ACCESS_TOKEN}
+            - name: MATRIX_DEVICE_ID
+              valueFrom:
+                secretKeyRef: {name: matrix-security-reader, key: MATRIX_DEVICE_ID}
+            - name: WEBHOOK_URL
+              valueFrom:
+                secretKeyRef: {name: matrix-security-reader, key: WEBHOOK_URL}
+            - name: WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef: {name: matrix-security-reader, key: WEBHOOK_SECRET}
+          # /tmp/healthy is touched after every successful /sync (30 s long-poll).
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "test -n \"$(find /tmp/healthy -mmin -2 2>/dev/null)\""]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test -n \"$(find /tmp/healthy -mmin -10 2>/dev/null)\""]
+            initialDelaySeconds: 600
+            periodSeconds: 60
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: state
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: security-reader-state
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
