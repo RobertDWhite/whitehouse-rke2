@@ -26,8 +26,11 @@ docker buildx build --builder k8s-builder --platform linux/amd64 \
   -t registry.internal.white.fm/keystone-aio-pq:0.1.15-1 --push images/keystone-aio-pq
 ```
 
-To upgrade, change the commit in the `ADD` line (the tag's peeled commit:
-`git ls-remote https://github.com/seeARMS/keystone.git 'refs/tags/vX.Y.Z^{}'`), check
-upstream's `docker/Dockerfile.aio` and `docker/aio-entrypoint.sh` for changes (the wrapper
-depends on the entrypoint starting `postgres -D "$PGDATA"` from PATH), and bump the tag
-and digest in `apps/home/keystone/kustomization.yaml`.
+Renovate opens a "Keystone upstream" PR for each new `seeARMS/keystone` tag, bumping the
+`ADD` commit and its tag comment together. To upgrade by hand, change the commit in the
+`ADD` line (the tag's peeled commit:
+`git ls-remote https://github.com/seeARMS/keystone.git 'refs/tags/vX.Y.Z^{}'`) and the tag
+in the comment above it. Either way, check upstream's `docker/Dockerfile.aio` and
+`docker/aio-entrypoint.sh` for changes (the wrapper depends on the entrypoint starting
+`postgres -D "$PGDATA"` from PATH), rebuild, and bump `newTag` (`tag@sha256:digest`) in
+`apps/home/keystone/kustomization.yaml`.
