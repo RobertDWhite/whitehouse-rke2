@@ -31,7 +31,9 @@ cat > "$PLIST" <<PL
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>ProcessType</key><string>Background</string>
+  <!-- Standard, not Background: Background I/O throttling starved the scan
+       (40+ min for a 20 s scan) whenever mediaanalysisd etc. were busy. -->
+  <key>ProcessType</key><string>Standard</string>
   <key>Nice</key><integer>10</integer>
   <key>StandardOutPath</key><string>$LOG_DIR/claude-stats-exporter.log</string>
   <key>StandardErrorPath</key><string>$LOG_DIR/claude-stats-exporter.log</string>
@@ -50,9 +52,8 @@ launchctl kickstart -k "gui/$UID_NUM/$LABEL"
 # Each scan also merges daily token/cost/session/message rollups into
 # ~/.local/share/claude-stats-exporter/daily-rollups.json, so totals survive
 # transcript pruning (cleanupPeriodDays). Reinstalling keeps that file.
-# The first scan decompresses every archived Codex rollout (.jsonl.zst) and
-# runs at Background QoS, so it can take a few minutes; later scans reuse a
-# per-file cache.
+# The first scan decompresses every archived Codex rollout (.jsonl.zst), so
+# it can take a minute or two; later scans reuse a per-file cache.
 for _ in $(seq 1 300); do
   if curl -fsS "http://127.0.0.1:$PORT/metrics" 2>/dev/null | grep -q '^ai_total_sessions'; then
     echo "claude-stats-exporter running on :$PORT ($(hostname))"
