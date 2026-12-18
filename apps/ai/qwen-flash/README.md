@@ -39,11 +39,17 @@ Rollback to Qwen3.6: the Qwen3.6 checkpoint (`/hf/benchmark`) and its local imag
 
 ## In-house build (2026-12-17)
 
-qwen-5090 serves `/hf/qwen4/Qwen4-35B-A3B-NVFP4-inhouse-c93e56b8`, built in-cluster from the official `Qwen/Qwen4-35B-A3B` BF16 weights at `c93e56b88723044caa5fb44d752795e41f7a0cc8`, which include Qwen's Dec 8 MTP update. No third-party weights are involved:
+Both qwen-5090 and qwen-flash serve `/hf/qwen4/Qwen4-35B-A3B-NVFP4-inhouse-c93e56b8`, built in-cluster from the official `Qwen/Qwen4-35B-A3B` BF16 weights at `c93e56b88723044caa5fb44d752795e41f7a0cc8`, which include Qwen's Dec 8 MTP update. No third-party weights are involved:
 
 - **Refusal directions:** measured on the official weights (rank 2, thinking off/on, layers 8–33, strength 1.5). They overlap OpenUncensored's published subspace by 0.93–0.96.
 - **Quantization:** quantized tensor by tensor with NVIDIA ModelOpt 0.49 (`NVFP4QTensor`/`MXFP8QTensor`) into the same `modelopt_mixed` layout as before.
 - **Checks:** every untouched tensor is byte-identical to Qwen's BF16, and the layout and quantization config match the previous checkpoint exactly.
 - **Scores on the GB10:** refusals 0/20 (thinking off) and 2/20 (thinking on, thinking-cap hits); reasoning 7/8 counting the last JSON answer; API checks 4/4.
 
-The same folder is staged on node-10 for qwen-flash. Rollback: point the model path and `DIR` back at `/hf/qwen4/Qwen4-35B-A3B-NVFP4-uncensored-2dcbb0b`; the old folder is still there.
+qwen-flash on node-10 serves the same folder. Rollback (on either deployment): point the model path and `DIR` back at `/hf/qwen4/Qwen4-35B-A3B-NVFP4-uncensored-2dcbb0b`; the old folder is still there.
+
+RTX 5090 results (2026-12-17, FlashInfer native W4A4 experts):
+- Decode: 244–334 tok/s single stream; 686 tok/s aggregate at 4 concurrent, 709 at 8.
+- Refusals: 0/20 with thinking off. With thinking on, 3 prompts reached the 3,000-token cap; rerun with an 8,000-token cap, all three finished with full answers and no refusal text.
+- Reasoning: 7/8 counting the last JSON answer.
+- API checks: 4/4.
