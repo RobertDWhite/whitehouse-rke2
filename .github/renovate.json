@@ -146,6 +146,19 @@
       ],
       "depNameTemplate": "immich-app/immich",
       "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "Upstream Keystone source for the internal keystone-aio-pq image: the Dockerfile ADDs seeARMS/keystone at the release tag's peeled commit, with the tag in the comment above it. git-tags peels annotated tags, so Renovate bumps the tag comment and the commit together.",
+      "managerFilePatterns": [
+        "/^images/keystone-aio-pq/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "# seeARMS/keystone tag (?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\\s*\\nADD https://github\\.com/seeARMS/keystone\\.git#(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "depNameTemplate": "seeARMS/keystone",
+      "packageNameTemplate": "https://github.com/seeARMS/keystone.git",
+      "datasourceTemplate": "git-tags"
     }
   ],
   "packageRules": [
@@ -323,6 +336,20 @@
         "python"
       ],
       "allowedVersions": "/^3\\.12-/"
+    },
+    {
+      "description": "Upstream Keystone (seeARMS/keystone) in images/keystone-aio-pq. Own PR, never automerged: merging only changes the source pin. Rebuild keystone-aio-pq (images/keystone-aio-pq/README.md) and repin newTag + digest in apps/home/keystone/kustomization.yaml; the deployed image is in the internal registry, which hosted Renovate cannot reach.",
+      "matchDepNames": [
+        "seeARMS/keystone"
+      ],
+      "matchDatasources": [
+        "git-tags"
+      ],
+      "groupName": "Keystone upstream",
+      "automerge": false,
+      "prBodyNotes": [
+        "After merging, rebuild `registry.internal.white.fm/keystone-aio-pq` from `images/keystone-aio-pq` (see its README: check upstream `docker/Dockerfile.aio` and `docker/aio-entrypoint.sh`), then bump `newTag` and `digest` in `apps/home/keystone/kustomization.yaml`."
+      ]
     }
   ],
   "hostRules": [
