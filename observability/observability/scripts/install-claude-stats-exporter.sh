@@ -47,7 +47,10 @@ fi
 launchctl bootstrap "gui/$UID_NUM" "$PLIST"
 launchctl kickstart -k "gui/$UID_NUM/$LABEL"
 
-for _ in $(seq 1 30); do            # first scan takes a few seconds
+# The first scan decompresses every archived Codex rollout (.jsonl.zst) and
+# runs at Background QoS, so it can take a few minutes; later scans reuse a
+# per-file cache.
+for _ in $(seq 1 300); do
   if curl -fsS "http://127.0.0.1:$PORT/metrics" 2>/dev/null | grep -q '^ai_total_sessions'; then
     echo "claude-stats-exporter running on :$PORT ($(hostname))"
     exit 0
