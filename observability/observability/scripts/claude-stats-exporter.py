@@ -433,7 +433,7 @@ def iter_rollout(path, zstd):
             yield rec
         return
     out = subprocess.run([zstd, "-dcq", path], stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL, timeout=60).stdout
+                         stderr=subprocess.DEVNULL, timeout=300).stdout
     for line in out.decode("utf-8", "replace").splitlines():
         line = line.strip()
         if line:
@@ -534,7 +534,16 @@ def scan_codex():
         if hit and hit[0] == sig:
             r = hit[1]
         else:
-            r = parse_rollout(path, zstd)
+            try:
+                r = parse_rollout(path, zstd)
+            except (OSError, subprocess.SubprocessError) as e:
+                # e.g. zstd starved at Background QoS: skip this file for this
+                # scan (uncached, so it is retried) instead of failing them all;
+                # days already in the history keep their values meanwhile.
+                sys.stderr.write("[claude-stats-exporter] codex rollout skipped: %s: %r\n"
+                                 % (os.path.basename(path), e))
+                files["failed"] += 1
+                continue
             CODEX_CACHE[path] = (sig, r)
         files["archived" if "/archived_sessions/" in path else "live"] += 1
         files["zst" if path.endswith(".zst") else "jsonl"] += 1
@@ -1304,7 +1313,7 @@ def render(cl, cache, cx, cw, gk, oc, up, hist=None):
             if p_ == prov:
                 o.sample("t3_daily_tokens", t["daily_tokens"][(p_, d)], provider=prov, date=d)
 
-    o.family("codex_rollout_files", "Codex rollout files scanned, by kind (live/archived, jsonl/zst, zst_skipped)")
+    o.family("codex_rollout_files", "Codex rollout files scanned, by kind (live/archived, jsonl/zst, zst_skipped, failed)")
     for k, n in sorted(cx["files"].items()):
         o.sample("codex_rollout_files", n, kind=k)
 
