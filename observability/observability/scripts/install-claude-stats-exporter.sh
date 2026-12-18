@@ -47,6 +47,9 @@ fi
 launchctl bootstrap "gui/$UID_NUM" "$PLIST"
 launchctl kickstart -k "gui/$UID_NUM/$LABEL"
 
+# Each scan also merges daily token/cost/session/message rollups into
+# ~/.local/share/claude-stats-exporter/daily-rollups.json, so totals survive
+# transcript pruning (cleanupPeriodDays). Reinstalling keeps that file.
 # The first scan decompresses every archived Codex rollout (.jsonl.zst) and
 # runs at Background QoS, so it can take a few minutes; later scans reuse a
 # per-file cache.
