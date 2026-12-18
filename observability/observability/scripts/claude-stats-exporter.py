@@ -5,13 +5,19 @@ claude-stats-exporter — Prometheus exporter for local AI coding-assistant usag
 Scrapes, on the Mac it runs on:
   * Claude Code transcripts   ~/.claude/projects/**/*.jsonl
   * Claude Code stats cache   ~/.claude/stats-cache.json           (optional)
-  * Codex rollouts            ~/.codex/sessions/**/*.jsonl
+  * Codex rollouts            ~/.codex/{sessions,archived_sessions}/**/*.jsonl[.zst]
   * Cowork sessions           ~/Library/Application Support/Claude/local-agent-mode-sessions/**/local_*.json
   * Grok Build sessions       ~/.grok/sessions/<cwd>/<id>/{summary,usage}.json + events/chat_history.jsonl
   * OpenCode sessions         ~/.local/share/opencode/opencode.db (SQLite, read-only)
 
 Sessions started from T3 Code are included: T3 drives the same CLIs, so they
-write to the same places (Codex/Grok sessions are tagged source="t3").
+write to the same places. T3's Codex provider home ("shadow" under
+~/.t3/userdata/providers/codex/) symlinks sessions/ and archived_sessions/
+back to ~/.codex, and T3's Claude sessions use ~/.claude (entrypoint
+"t3-code"). They are counted once, in the per-tool totals, and broken out
+again as the t3_* families (a subset, never added to ai_total_*).
+T3's own statev2.sqlite only keeps a per-turn context-window snapshot, not a
+usage ledger, so it is not read.
 
 and serves them on :9101/metrics for the `claude-code-stats` job in
 observability/observability/02-config-prometheus.yaml (one target per Mac,
@@ -26,6 +32,8 @@ runs under the system /usr/bin/python3).
 
 import argparse
 import glob
+import shutil
+import subprocess
 import json
 import os
 import re
@@ -39,14 +47,22 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HOME = os.path.expanduser("~")
 CLAUDE_DIR = os.path.join(HOME, ".claude")
-CODEX_DIR = os.path.join(HOME, ".codex", "sessions")
+CODEX_DIRS = (os.path.join(HOME, ".codex", "sessions"),
+              # T3 and Codex Desktop move archived threads here.
+              os.path.join(HOME, ".codex", "archived_sessions"))
 COWORK_DIR = os.path.join(HOME, "Library", "Application Support", "Claude", "local-agent-mode-sessions")
 GROK_DIR = os.path.join(HOME, ".grok", "sessions")
 OPENCODE_DB = os.path.join(HOME, ".local", "share", "opencode", "opencode.db")
 
 # USD per 1M tokens: (input, output, cache_read, cache_write). Anthropic list
-# prices; cache read = 10% of input (25% on fable-5-1), cache write = 125%.
+# prices; cache write = 125% of input (5-minute TTL). Exact ids are matched
+# before the prefix fallback, so newer point releases need their own row.
 CLAUDE_PRICES = {
+    "claude-fable-5-2": (8.0, 40.0, 0.2, 10.0),
+    "claude-mythos-5-2": (8.0, 40.0, 0.2, 10.0),
+    "claude-opus-5-5": (4.0, 20.0, 0.2, 5.0),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.1, 2.5),
+    "claude-haiku-5-5": (0.1, 0.5, 0.01, 0.125),
     "claude-fable-5-1": (10.0, 50.0, 2.5, 12.5),
     "claude-fable-5": (10.0, 50.0, 1.0, 12.5),
     "claude-mythos-5-1": (10.0, 50.0, 2.5, 12.5),
@@ -76,9 +92,9 @@ def claude_price(model):
     m = re.sub(r"-\d{8}$", "", m)                  # strip date suffix
     if m in CLAUDE_PRICES:
         return CLAUDE_PRICES[m]
-    for k, v in CLAUDE_PRICES.items():             # prefix match (e.g. claude-opus-4-5-2025...)
+    for k in sorted(CLAUDE_PRICES, key=len, reverse=True):   # longest prefix wins
         if m.startswith(k):
-            return v
+            return CLAUDE_PRICES[k]
     return None
 
 
@@ -121,6 +137,9 @@ def project_label(cwd):
     for i, seg in enumerate(parts):
         if seg.lower().startswith("github") and i + 1 < len(parts):
             return parts[i + 1]
+        # T3 worktrees: ~/.t3/worktrees/<repo>/<thread-worktree>
+        if seg == ".t3" and i + 2 < len(parts) and parts[i + 1] == "worktrees":
+            return parts[i + 2]
     return short_path(cwd)
 
 
@@ -144,6 +163,22 @@ def iter_jsonl(path):
 
 
 # ----------------------------------------------------------------------------
+# T3 Code attribution (a subset of the per-tool totals, never added to them)
+# ----------------------------------------------------------------------------
+def t3_stats():
+    return {k: Counter() for k in ("sessions", "messages", "tokens", "cost", "daily_tokens")}
+
+
+def t3_add(t3, provider, day, sessions=0, msgs=0, tokens=0, cost=0.0):
+    t3["sessions"][provider] += sessions
+    t3["messages"][provider] += msgs
+    t3["tokens"][provider] += tokens
+    t3["cost"][provider] += cost
+    if day and tokens:
+        t3["daily_tokens"][(provider, day)] += tokens
+
+
+# ----------------------------------------------------------------------------
 # Claude Code (JSONL transcripts)
 # ----------------------------------------------------------------------------
 def scan_claude():
@@ -163,8 +198,12 @@ def scan_claude():
     total_messages = 0
     total_tool_calls = 0
     cost_by_model = Counter()
+    t3 = t3_stats()
 
-    files = glob.glob(os.path.join(CLAUDE_DIR, "projects", "*", "*.jsonl"))
+    # Recursive: sub-agent (Task/Agent tool) transcripts live in
+    # projects/<proj>/<session>/subagents/agent-*.jsonl under the parent's
+    # sessionId, and carry their own usage.
+    files = glob.glob(os.path.join(CLAUDE_DIR, "projects", "**", "*.jsonl"), recursive=True)
     for path in files:
         fallback_sid = os.path.splitext(os.path.basename(path))[0]
         for rec in iter_jsonl(path):
@@ -176,7 +215,10 @@ def scan_claude():
             sid = rec.get("sessionId") or fallback_sid
             dt = parse_ts(rec.get("timestamp"))
             cwd = rec.get("cwd") or ""
-            s = sessions.setdefault(sid, {"first": None, "last": None, "messages": 0, "cwd": cwd})
+            s = sessions.setdefault(sid, {"first": None, "last": None, "messages": 0, "cwd": cwd,
+                                          "t3": False})
+            if rec.get("entrypoint") == "t3-code":
+                s["t3"] = True
             if dt:
                 if s["first"] is None or dt < s["first"]:
                     s["first"] = dt
@@ -202,6 +244,8 @@ def scan_claude():
                 proj[pl]["messages"] += 1
                 if day:
                     daily[day]["messages"] += 1
+                if s["t3"]:
+                    t3_add(t3, "claude", day, msgs=1)
                 continue
 
             # assistant
@@ -227,11 +271,18 @@ def scan_claude():
                 if day:
                     daily_model_tokens[day][model] += inp + out + cr + cw
                 price = claude_price(model)
+                c = 0.0
                 if price:
-                    c = (inp * price[0] + out * price[1] + cr * price[2] + cw * price[3]) / 1e6
+                    # Claude Code writes 1-hour cache entries, billed at 2x input
+                    # rather than the 5-minute 1.25x in price[3].
+                    cw_1h = min(cw, ((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0))
+                    c = (inp * price[0] + out * price[1] + cr * price[2]
+                         + (cw - cw_1h) * price[3] + cw_1h * price[0] * 2) / 1e6
                     cost_by_model[model] += c
                     if day:
                         daily_cost[day] += c
+                if s["t3"]:
+                    t3_add(t3, "claude", day, msgs=1, tokens=inp + out + cr + cw, cost=c)
             if isinstance(content, list):
                 for b in content:
                     if not isinstance(b, dict) or b.get("type") != "tool_use":
@@ -262,6 +313,8 @@ def scan_claude():
     longest_msgs = 0
     longest_dur = 0.0
     for s in sessions.values():
+        if s["t3"]:
+            t3_add(t3, "claude", local_date(s["first"]) if s["first"] else None, sessions=1)
         if s["first"]:
             hour_sessions[local_hour(s["first"])] += 1
             daily[local_date(s["first"])]["sessions"] += 1
@@ -291,6 +344,7 @@ def scan_claude():
         "hour_sessions": hour_sessions,
         "longest_msgs": longest_msgs,
         "longest_dur": longest_dur,
+        "t3": t3,
     }
 
 
@@ -338,6 +392,86 @@ def codex_account(meta):
     return "personal"
 
 
+ZSTD_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
+CODEX_CACHE = {}                        # path -> ((size, mtime), parsed rollout)
+
+
+def zstd_bin():
+    path = os.pathsep.join([os.environ.get("PATH", "")] + list(ZSTD_DIRS))
+    return shutil.which("zstd", path=path)
+
+
+def iter_rollout(path, zstd):
+    """Records of a Codex rollout; Codex zstd-compresses older ones in place
+    (rollout-*.jsonl.zst). The system python has no zstd module, so shell out."""
+    if not path.endswith(".zst"):
+        for rec in iter_jsonl(path):
+            yield rec
+        return
+    out = subprocess.run([zstd, "-dcq", path], stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, timeout=60).stdout
+    for line in out.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if line:
+            try:
+                yield json.loads(line)
+            except ValueError:
+                continue
+
+
+def parse_rollout(path, zstd):
+    meta = None
+    start = None
+    cwd = ""
+    last_usage = None
+    msgs = 0
+    tools = Counter()
+    for rec in iter_rollout(path, zstd):
+        rtype = rec.get("type")
+        payload = rec.get("payload") or {}
+        if rtype == "session_meta":
+            meta = payload
+            cwd = payload.get("cwd") or cwd
+            start = parse_ts(payload.get("timestamp") or rec.get("timestamp"))
+        elif rtype == "turn_context":
+            cwd = payload.get("cwd") or cwd
+        elif rtype == "event_msg" and payload.get("type") == "token_count":
+            info = payload.get("info") or {}
+            if info.get("total_token_usage"):
+                last_usage = info["total_token_usage"]
+        elif rtype == "response_item":
+            pt = payload.get("type")
+            if pt == "message" and payload.get("role") in ("user", "assistant"):
+                msgs += 1
+            elif pt == "function_call":
+                tools[payload.get("name") or "unknown"] += 1
+    if meta is None and start is None:
+        return None
+    if start is None:
+        # rollout-2026-06-20T14-54-56-<uuid>.jsonl
+        m = re.search(r"rollout-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})", os.path.basename(path))
+        if m:
+            start = datetime.strptime("%sT%s:%s:%s" % m.groups(), "%Y-%m-%dT%H:%M:%S").astimezone()
+    return {"meta": meta or {}, "start": start, "cwd": cwd, "usage": last_usage or {},
+            "msgs": msgs, "tools": tools}
+
+
+def codex_rollouts():
+    """One path per rollout across sessions/ and archived_sessions/, plain or
+    .zst. Keyed by file name so a rollout caught mid-move or mid-compression
+    is only counted once (the plain .jsonl wins)."""
+    found = {}
+    for d in CODEX_DIRS:
+        for pat in ("*.jsonl", "*.jsonl.zst"):
+            for path in glob.glob(os.path.join(d, "**", pat), recursive=True):
+                key = os.path.basename(path)
+                if key.endswith(".zst"):
+                    key = key[:-4]
+                if key not in found or found[key].endswith(".zst"):
+                    found[key] = path
+    return sorted(found.values())
+
+
 def scan_codex():
     total_sessions = 0
     total_tokens = 0
@@ -355,45 +489,37 @@ def scan_codex():
     hour_sessions = Counter()
     tool_usage = Counter()
     cost = 0.0
+    t3 = t3_stats()
+    files = Counter()
+    zstd = zstd_bin()
 
-    for path in glob.glob(os.path.join(CODEX_DIR, "**", "*.jsonl"), recursive=True):
-        meta = None
-        start = None
-        cwd = ""
-        last_usage = None
-        msgs = 0
-        tools = 0
-        for rec in iter_jsonl(path):
-            rtype = rec.get("type")
-            payload = rec.get("payload") or {}
-            if rtype == "session_meta":
-                meta = payload
-                cwd = payload.get("cwd") or cwd
-                start = parse_ts(payload.get("timestamp") or rec.get("timestamp"))
-            elif rtype == "turn_context":
-                cwd = payload.get("cwd") or cwd
-            elif rtype == "event_msg" and payload.get("type") == "token_count":
-                info = payload.get("info") or {}
-                if info.get("total_token_usage"):
-                    last_usage = info["total_token_usage"]
-            elif rtype == "response_item":
-                pt = payload.get("type")
-                if pt == "message" and payload.get("role") in ("user", "assistant"):
-                    msgs += 1
-                elif pt == "function_call":
-                    tools += 1
-                    tool_usage[payload.get("name") or "unknown"] += 1
-        if meta is None and start is None:
+    paths = codex_rollouts()
+    for gone in set(CODEX_CACHE) - set(paths):
+        del CODEX_CACHE[gone]
+    for path in paths:
+        if path.endswith(".zst") and not zstd:
+            files["zst_skipped"] += 1
             continue
-        meta = meta or {}
-        if start is None:
-            # rollout-2026-06-20T14-54-56-<uuid>.jsonl
-            m = re.search(r"rollout-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})", os.path.basename(path))
-            if m:
-                start = datetime.strptime("%sT%s:%s:%s" % m.groups(), "%Y-%m-%dT%H:%M:%S").astimezone()
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        sig = (st.st_size, st.st_mtime)
+        hit = CODEX_CACHE.get(path)
+        if hit and hit[0] == sig:
+            r = hit[1]
+        else:
+            r = parse_rollout(path, zstd)
+            CODEX_CACHE[path] = (sig, r)
+        files["archived" if "/archived_sessions/" in path else "live"] += 1
+        files["zst" if path.endswith(".zst") else "jsonl"] += 1
+        if r is None:
+            continue
+        meta, start, cwd, u = r["meta"], r["start"], r["cwd"], r["usage"]
+        msgs, tools = r["msgs"], sum(r["tools"].values())
+        tool_usage.update(r["tools"])
         src = codex_source(meta)
         pl = project_label(cwd)
-        u = last_usage or {}
         tokens = u.get("total_tokens") or ((u.get("input_tokens", 0) or 0) + (u.get("output_tokens", 0) or 0))
         inp = u.get("input_tokens", 0) or 0
         cached = u.get("cached_input_tokens", 0) or 0
@@ -415,8 +541,10 @@ def scan_codex():
         by_source_tokens[src] += tokens
         proj_sessions[pl] += 1
         proj_tokens[pl] += tokens
+        d = local_date(start) if start else None
+        if src == "t3":
+            t3_add(t3, "codex", d, sessions=1, msgs=msgs, tokens=tokens, cost=session_cost)
         if start:
-            d = local_date(start)
             daily_sessions[d] += 1
             daily_tokens[d] += tokens
             daily_messages[d] += msgs
@@ -430,6 +558,7 @@ def scan_codex():
         "proj_tokens": proj_tokens, "daily_sessions": daily_sessions, "daily_tokens": daily_tokens,
         "daily_messages": daily_messages, "daily_tool_calls": daily_tool_calls,
         "hour_sessions": hour_sessions, "tool_usage": tool_usage, "cost": cost,
+        "files": files, "t3": t3,
     }
 
 
@@ -488,6 +617,7 @@ def agent_stats():
         "daily_sessions": Counter(), "daily_messages": Counter(),
         "daily_tool_calls": Counter(), "daily_tokens": Counter(),
         "hour_sessions": Counter(), "tool_usage": Counter(), "projects": set(),
+        "t3": t3_stats(),
     }
 
 
@@ -542,9 +672,14 @@ def scan_grok():
         cwd = (summ.get("info") or {}).get("cwd") or ""
         # xAI bills in "USD ticks" (1e-10 USD).
         cost = (usage.get("costUsdTicks", 0) or 0) / 1e10
-        add_session(st, parse_ts(summ.get("created_at")), cwd, source,
+        start = parse_ts(summ.get("created_at"))
+        tokens = usage.get("totalTokens", 0) or 0
+        add_session(st, start, cwd, source,
                     usage.get("primaryModelId") or summ.get("current_model_id"),
-                    usage.get("totalTokens", 0) or 0, msgs, tools, cost)
+                    tokens, msgs, tools, cost)
+        if source == "t3":
+            t3_add(st["t3"], "grok", local_date(start) if start else None,
+                   sessions=1, msgs=msgs, tokens=tokens, cost=cost)
     return st
 
 
@@ -897,6 +1032,28 @@ def render(cl, cache, cx, cw, gk, oc, up):
                     ("codex", cx), ("grok", gk), ("opencode", oc)):
         for d in sorted(t["daily_messages"]):
             o.sample("ai_daily_messages_by_tool", t["daily_messages"][d], tool=name, date=d)
+
+    # --- T3 Code: sessions T3 launched, by provider. A subset of the per-tool
+    # families above (same transcripts), so never add these to ai_total_*.
+    t3s = (("claude", cl["t3"]), ("codex", cx["t3"]), ("grok", gk["t3"]))
+    for key, help_ in (("sessions", "Sessions launched from T3 Code"),
+                       ("messages", "Messages in T3 Code sessions"),
+                       ("tokens", "Tokens in T3 Code sessions (subset of ai_tokens_by_tool)")):
+        o.family("t3_%s_by_provider" % key, "%s by provider" % help_)
+        for prov, t in t3s:
+            o.sample("t3_%s_by_provider" % key, t[key][prov], provider=prov)
+    o.family("t3_cost_by_provider_usd", "Estimated cost in USD of T3 Code sessions by provider")
+    for prov, t in t3s:
+        o.sample("t3_cost_by_provider_usd", round(t["cost"][prov], 4), provider=prov)
+    o.family("t3_daily_tokens", "Daily tokens in T3 Code sessions by provider")
+    for prov, t in t3s:
+        for (p_, d) in sorted(t["daily_tokens"]):
+            if p_ == prov:
+                o.sample("t3_daily_tokens", t["daily_tokens"][(p_, d)], provider=prov, date=d)
+
+    o.family("codex_rollout_files", "Codex rollout files scanned, by kind (live/archived, jsonl/zst, zst_skipped)")
+    for k, n in sorted(cx["files"].items()):
+        o.sample("codex_rollout_files", n, kind=k)
 
     # --- exporter health
     o.family("claude_stats_exporter_scrape_duration_seconds", "Time to rescan all sources")
