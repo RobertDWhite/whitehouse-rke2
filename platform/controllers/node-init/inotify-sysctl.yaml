@@ -23,7 +23,9 @@ spec:
             - -c
             - |
               sysctl -w fs.inotify.max_user_watches=524288
-              sysctl -w fs.inotify.max_user_instances=512
+              # 512 instances ran out on busy nodes (crowdsec, technitium:
+              # "user limit (512) on the number of inotify instances").
+              sysctl -w fs.inotify.max_user_instances=8192
           securityContext:
             privileged: true
       containers:
