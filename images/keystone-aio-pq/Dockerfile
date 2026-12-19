@@ -9,7 +9,7 @@ FROM scratch AS src
 ADD https://github.com/seeARMS/keystone.git#77aa0e24b6909844ce8717140ebddfc526193de6 /
 
 # Python 3.12 like upstream: onnxruntime has no wheels for newer minors (see renovate.json).
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
 # PGDG signing key: B97B 0AFC AA1A 47F0 44F2  44A0 7FCC 7D46 ACCC 4CF8
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
