@@ -47,6 +47,16 @@ spec:
               value: "http://tautulli-app.tautulli.svc.cluster.local:8181"
             - name: LAZYLIBRARIAN_URL
               value: "http://lazylibrarian.calibre.svc.cluster.local:80"
+            # qBittorrent runs in Docker on the Synology NAS; its WebAPI key
+            # goes in as a Bearer token.
+            - name: QBIT_URL
+              value: "http://10.100.1.20:8080"
+            - name: QBIT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: media-mcp-env
+                  key: QBIT_KEY
+                  optional: true
             # FileBot runs in Docker on the Synology NAS. The MCP reaches it
             # over SSH and invokes the fixed FileBot CLI via docker exec.
             # Leave FILEBOT_SSH_HOST empty until the NAS SSH details and

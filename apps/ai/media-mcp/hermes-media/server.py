@@ -65,11 +65,15 @@ READ_TOOLS = frozenset({
     "lazylibrarian_wanted", "lazylibrarian_history",
     "plex_libraries", "plex_sessions", "plex_recently_added", "plex_search",
     "tautulli_activity", "tautulli_history", "tautulli_home_stats", "tautulli_recently_added",
+    "qbittorrent_status", "qbittorrent_torrents", "qbittorrent_stalled",
 })
 ACTION_TOOLS = frozenset({
     "radarr_add", "radarr_force_search", "sonarr_add", "sonarr_force_search",
     "lazylibrarian_add_book", "lazylibrarian_add_author", "lazylibrarian_force_search",
     "plex_scan_library",
+    # Stuck downloads: re-announce, or drop a dead grab. The *arr removals
+    # blocklist the release and search for another; magnet adds stay excluded.
+    "radarr_queue_remove", "sonarr_queue_remove", "qbittorrent_reannounce", "qbittorrent_remove",
 })
 LIST_RESULTS = frozenset({
     "radarr_search", "radarr_list", "radarr_queue", "radarr_wanted", "sonarr_search",
