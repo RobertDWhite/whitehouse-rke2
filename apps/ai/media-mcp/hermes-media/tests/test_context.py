@@ -46,6 +46,8 @@ class ToolBoundaryTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(server, "upstream") as upstream:
             for name, arguments in (
                 ("filebot_rename", {}),
+                ("qbittorrent_add", {"magnet": "magnet:?xt=urn:btih:" + "0" * 40}),
+                ("qbittorrent_torrents", {"limit": 500}),
                 ("plex_scan_library", {"section_key": "invalid"}),
                 ("radarr_add", {"tmdb_id": 1, "root_folder": "/not-approved"}),
                 ("media_workloads", {"namespace": "kube-system"}),

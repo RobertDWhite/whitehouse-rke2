@@ -19,13 +19,14 @@ watching).
 
 | Backend  | Endpoint (env)                                   | Tools |
 |----------|--------------------------------------------------|-------|
-| Radarr   | `radarr.media…:7878` (`v3`)                       | `radarr_search`, `radarr_list`, `radarr_add`, `radarr_force_search`, `radarr_delete`, `radarr_queue`, `radarr_wanted` |
-| Sonarr   | `sonarr.media…:8989` (`v3`)                       | `sonarr_search`, `sonarr_list`, `sonarr_add`, `sonarr_force_search`, `sonarr_delete`, `sonarr_queue`, `sonarr_wanted` |
+| Radarr   | `radarr.media…:7878` (`v3`)                       | `radarr_search`, `radarr_list`, `radarr_add`, `radarr_force_search`, `radarr_delete`, `radarr_queue`, `radarr_queue_remove`, `radarr_wanted` |
+| Sonarr   | `sonarr.media…:8989` (`v3`)                       | `sonarr_search`, `sonarr_list`, `sonarr_add`, `sonarr_force_search`, `sonarr_delete`, `sonarr_queue`, `sonarr_queue_remove`, `sonarr_wanted` |
 | Prowlarr | `prowlarr.media…:9696` (`v1`)                     | `prowlarr_indexers`, `prowlarr_stats`, `prowlarr_search` |
 | Readarr  | `readarr.media…:8787` (`v1`)                      | `readarr_authors`, `readarr_search`, `readarr_queue` |
 | Bazarr   | `bazarr.media…:6767`                              | `bazarr_status`, `bazarr_wanted`, `bazarr_providers` |
 | Plex     | `PLEX_URL` (`:32400`)                             | `plex_sessions`, `plex_libraries`, `plex_recently_added`, `plex_search`, `plex_scan_library` |
 | Tautulli | `tautulli.tautulli…:8181`                         | `tautulli_activity`, `tautulli_history`, `tautulli_home_stats`, `tautulli_recently_added` |
+| qBittorrent | `QBIT_URL` (Synology `:8080`, Bearer `QBIT_KEY`) | `qbittorrent_status`, `qbittorrent_torrents`, `qbittorrent_stalled`, `qbittorrent_reannounce`, `qbittorrent_remove`, `qbittorrent_add` |
 | FileBot  | Synology Docker via SSH                           | `filebot_version`, `filebot_preview`, `filebot_rename`, `filebot_get_subtitles`, `filebot_mediainfo` |
 | **join** | —                                                | `media_overview` — health + queue depth across every *arr, FileBot version, Plex now-playing, Tautulli stream count |
 
