@@ -1,0 +1,16 @@
+# Keep percent-encoded slashes (%2F) intact instead of Envoy's default
+# UnescapeAndRedirect. Matrix key-backup paths embed base64 session IDs that
+# can contain "/", which clients send as %2F; the redirect to a literal "/"
+# breaks routing (404 M_UNRECOGNIZED) and leaves messages undecryptable.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: main-path-handling
+  namespace: envoy-gateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: main
+  path:
+    escapedSlashesAction: KeepUnchanged
