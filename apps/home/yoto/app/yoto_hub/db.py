@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS podcasts (
   -- volumes always run oldest-first so card contents never shift; latest_size
   -- > 0 adds a rolling "Latest" card with the newest N episodes, newest first
   latest_size   INTEGER NOT NULL DEFAULT 0,
+  -- count: volumes of volume_size; season: one card per season (split if > 100)
+  split_mode    TEXT NOT NULL DEFAULT 'count',
   group_id      TEXT NOT NULL DEFAULT '',
   use_group     INTEGER NOT NULL DEFAULT 1,
   enabled       INTEGER NOT NULL DEFAULT 1,
@@ -60,6 +62,8 @@ CREATE TABLE IF NOT EXISTS episodes (
   cache_size     INTEGER NOT NULL DEFAULT 0,
   cache_error    TEXT NOT NULL DEFAULT '',
   hidden         INTEGER NOT NULL DEFAULT 0,
+  season         INTEGER,
+  image_url      TEXT NOT NULL DEFAULT '',
   UNIQUE (podcast_id, guid)
 );
 CREATE INDEX IF NOT EXISTS episodes_by_podcast ON episodes (podcast_id, pub_date);
@@ -95,6 +99,23 @@ def init() -> None:
             _conn.execute("PRAGMA journal_mode=WAL")
             _conn.execute("PRAGMA foreign_keys=ON")
             _conn.executescript(SCHEMA)
+            _migrate(_conn)
+
+
+MIGRATIONS = [
+    "ALTER TABLE podcasts ADD COLUMN split_mode TEXT NOT NULL DEFAULT 'count'",
+    "ALTER TABLE episodes ADD COLUMN season INTEGER",
+    "ALTER TABLE episodes ADD COLUMN image_url TEXT NOT NULL DEFAULT ''",
+]
+
+
+def _migrate(c: sqlite3.Connection) -> None:
+    for sql in MIGRATIONS:
+        try:
+            c.execute(sql)
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e):
+                raise
 
 
 @contextmanager

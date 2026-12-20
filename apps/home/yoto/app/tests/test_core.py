@@ -69,3 +69,50 @@ def test_refetch_keeps_dropped_episodes_and_tokens():
     eps = db.rows("SELECT guid, token FROM episodes WHERE podcast_id = ?", (pid,))
     assert len(eps) == 31
     assert all(tokens[e["guid"]] == e["token"] for e in eps if e["guid"] in tokens)
+
+
+def _ep(title, ts, season=None, img=""):
+    return {"title": title, "pub_date": ts, "season": season, "image_url": img}
+
+
+def test_seasons_from_title_prefix():
+    eps = [_ep("Autumn: Chapter 1 - A", 1_756_684_800, img="a1"), _ep("Autumn: Chapter 2 - B", 1_757_000_000, img="a2"),
+           _ep("Winter: Chapter 1 - C", 1_764_288_000, img="w1"), _ep("Winter Special - D", 1_764_547_200),
+           _ep("Winter: Chapter 2 - E", 1_764_806_400), _ep("Autumn: Chapter 1 - F", 1_788_220_800, img="a3")]
+    got = sync.seasons(eps)
+    assert [g["label"] for g in got] == ["Autumn 2025", "Winter 2025", "Autumn 2026"]
+    assert [len(g["episodes"]) for g in got] == [2, 3, 1]
+    assert [g["art_url"] for g in got] == ["a1", "w1", "a3"]
+
+
+def test_seasons_numbered_and_fallback():
+    got = sync.seasons([_ep("x", 1, 1), _ep("y", 2, 1), _ep("z", 3, 2)])
+    assert [(g["label"], len(g["episodes"])) for g in got] == [("Season 1", 2), ("Season 2", 1)]
+    # per-episode prefixes are not seasons
+    assert sync.seasons([_ep(f"Ep {n}: t", n) for n in range(10)]) is None
+
+
+def test_season_plan_titles():
+    pid = db.execute("INSERT INTO podcasts (feed_url, title, split_mode, latest_size) VALUES ('u3', 'G', 'season', 0)")
+    p = db.row("SELECT * FROM podcasts WHERE id = ?", (pid,))
+    eps = [_ep("Spring: Chapter 1 - a", 1_772_000_000, img="s"), _ep("Spring: Chapter 2 - b", 1_772_600_000),
+           _ep("Summer: Chapter 1 - c", 1_779_900_000, img="u")]
+    for n, e in enumerate(eps):
+        e.update(id=n, token=f"t{n}", enclosure_type="audio/mpeg", enclosure_url="https://x/a.mp3",
+                 duration=60, length=1, cache_size=0)
+    vols = sync.plan(p, eps)
+    assert [v["title"] for v in vols] == ["G · Spring 2026", "G · Summer 2026"]
+    body = sync.card_body(p, {**vols[0], "cover_url": "https://c", "icon_ref": "yoto:#i"})
+    assert body["metadata"]["cover"]["imageL"] == "https://c"
+    assert body["content"]["chapters"][0]["display"]["icon16x16"] == "yoto:#i"
+
+
+def test_migration_adds_columns():
+    import sqlite3
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE podcasts (id INTEGER PRIMARY KEY)")
+    c.execute("CREATE TABLE episodes (id INTEGER PRIMARY KEY)")
+    db._migrate(c)
+    db._migrate(c)  # idempotent
+    assert "split_mode" in [r[1] for r in c.execute("PRAGMA table_info(podcasts)")]
+    assert {"season", "image_url"} <= {r[1] for r in c.execute("PRAGMA table_info(episodes)")}
