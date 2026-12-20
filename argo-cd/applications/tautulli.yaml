@@ -95,7 +95,11 @@ spec:
                     EXPORTER_PORT: "9487"
                     POLL_INTERVAL: "15"
                     INFLUXDB_URL: "http://influxdb.observability.svc.cluster.local:8086"
-                    INFLUXDB_TOKEN: "UJnGeZVqNQy7wYkNyslPPqDZ123AZZ"
+                    INFLUXDB_TOKEN:
+                      valueFrom:
+                        secretKeyRef:
+                          name: tautulli-api
+                          key: INFLUXDB_TOKEN
                     INFLUXDB_ORG: "whitehouse"
                     INFLUXDB_BUCKET: "tautulli"
                     TAUTULLI_DB: "/tautulli-config/tautulli.db"
@@ -427,7 +431,7 @@ spec:
                   exporter:
                     - path: /pylibs
 
-  # NOTE: The tautulli-api Secret (API key) is managed directly in the
+  # NOTE: The tautulli-api Secret (API key and InfluxDB token) is managed directly in the
   # cluster, not through this Helm chart. ArgoCD multi-source + ksops
   # doesn't work (plugin path not found in the repo-server). The secret
   # was created via: kubectl create secret generic tautulli-api \
