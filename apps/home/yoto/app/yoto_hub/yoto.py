@@ -28,9 +28,15 @@ SCOPES = " ".join(
         "openid",
         "profile",
         "offline_access",
+        # The API checks each endpoint's exact scope; "manage" does not
+        # satisfy a "view" check, so request both.
+        "user:content:view",
         "user:content:manage",
         "user:icons:manage",
+        "family:view",
+        "family:library:view",
         "family:library:manage",
+        "family:devices:view",
         "family:devices:manage",
         "family:devices:control",
     ]
@@ -189,6 +195,8 @@ async def request(method: str, path: str, **kw: Any) -> Any:
                 await asyncio.sleep(1.5 * (attempt + 1))
                 continue
             break
+    if r.status_code == 403 and "required scope" in r.text:
+        raise NotConnected(f"Yoto sign-in is missing a permission ({r.text[:200]}); sign in again")
     if r.status_code >= 400:
         raise YotoError(r.status_code, r.text)
     if not r.content:

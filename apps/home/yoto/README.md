@@ -21,7 +21,7 @@ Volumes are cut from the oldest end, so a new episode only changes the last volu
 
 The Yoto developer app is a public PKCE client. Its client ID is in 1Password ("yoto api", Agent Access vault) and in `21-secret.sops.yaml`. Its allowed callback URL is `https://yoto.internal.white.fm/auth/callback`; Yoto refuses device-code sign-in for third-party clients. Sign in once from the Account tab. Refresh tokens are single-use and rotate on every refresh. The latest one lives in SQLite on the PVC, so losing the PVC means signing in again (and the podcast → card mapping is lost too).
 
-Scopes: `user:content:manage`, `user:icons:manage`, `family:library:manage`, `family:devices:manage`, `family:devices:control`, `offline_access`, `profile`, `openid`.
+Scopes: the `view` and `manage` pairs for content, library and devices, plus `user:icons:manage`, `family:view`, `family:devices:control`, `offline_access`, `profile` and `openid`. Each endpoint checks its exact scope, and a `manage` scope does not satisfy a `view` check, so both are requested.
 
 Player control (live status, volume, pause, nightlight) goes over Yoto's MQTT broker (AWS IoT, WSS on 443) with the user's access token. Settings changes use the REST config endpoint.
 
