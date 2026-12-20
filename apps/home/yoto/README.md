@@ -8,12 +8,14 @@ Manages the family's Yoto players and Make Your Own (MYO) cards at <https://yoto
 
 ## How podcast audio reaches the players
 
-Each episode gets a short, stable URL, `https://yoto.internal.white.fm/m/<token>.mp3`, and the cards are written as Yoto streaming tracks pointing at it. Publishers (Captivate, for example) serve episodes through tracking redirects with long signed query strings, and Yoto players can fail on links like that. The players only ever see the short URL.
+Each episode gets a short, stable URL, `https://yoto.white.fm/m/<token>.mp3`, and the cards are written as Yoto streaming tracks pointing at it. Publishers (Captivate, for example) serve episodes through tracking redirects with long signed query strings, and Yoto players can fail on links like that. The players only ever see the short URL.
 
 - **Save a copy** (`cache`, the default): episodes are downloaded to the PVC two at a time and served from disk with Range support. Nat Theo is 194 episodes and about 3.5 GB.
 - **Stream** (`stream`): the request is proxied to the publisher on demand. Nothing is stored.
 
-The route is internal only, so podcast cards play on the home Wi-Fi (or over the tailnet), not away from home. Exposing just `/m/` publicly through cloudflared would fix that; it hasn't been done.
+`yoto.white.fm` is public through the Cloudflare tunnel, so podcast cards also play away from home. Only `GET`/`HEAD /m/…` is routed there (`52-httproute-public.yaml`); every other path returns 404. Tokens are 12 random URL-safe characters, and the endpoint serves only episodes of podcasts added here. At home, Technitium's `*.white.fm` wildcard resolves the name straight to Envoy, so audio doesn't leave the LAN. The UI and API stay on `yoto.internal.white.fm`.
+
+DNS is a proxied CNAME, `yoto.white.fm` → `<tunnel>.cfargotunnel.com`, created with the Cloudflare API token in 1Password ("cloudflare api", RKE2 vault). The tunnel ingress entry is in `platform/networking/cloudflared/cloudflared-config.sops.yaml`. cloudflared has no config reloader, so restart it after changing that file.
 
 Volumes are cut from the oldest end, so a new episode only changes the last volume and the Latest card. Changing "episodes per card" re-cuts every volume. A card's ID stays the same, but its contents shift.
 
