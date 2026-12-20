@@ -1,0 +1,84 @@
+# Kokoro-FastAPI: OpenAI-compatible text-to-speech (/v1/audio/speech) for Home
+# Assistant voice replies. Upstream's GPU image ships an arm64 build (CUDA 12.9,
+# torch cu129) that runs on the GB10 (sm_121) as is. Model and voices are baked
+# into the image, so the pod needs no internet access.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kokoro
+  namespace: kokoro
+  labels:
+    app: kokoro
+  annotations:
+    renovatebot/update-container-image: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: kokoro
+  template:
+    metadata:
+      labels:
+        app: kokoro
+    spec:
+      runtimeClassName: nvidia
+      # One time-sliced GPU slot on the DGX Spark. The dedicated toleration also
+      # exempts the pod from the keep-general-pods-off-node-10 policy.
+      nodeSelector:
+        kubernetes.io/hostname: rke2-node-10
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: llm
+          effect: NoSchedule
+        - key: dedicated
+          operator: Equal
+          value: llm
+          effect: PreferNoSchedule
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kokoro
+          image: ghcr.io/remsky/kokoro-fastapi-gpu
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8880
+          env:
+            - name: API_LOG_LEVEL
+              value: INFO
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            # ~2 GiB in use after warm-up; GB10 unified memory counts CUDA
+            # allocations against the cgroup.
+            requests: {cpu: 500m, memory: 2Gi}
+            limits: {cpu: "4", memory: 6Gi, nvidia.com/gpu: "1"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
