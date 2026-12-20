@@ -499,7 +499,7 @@ function addPodcastModal() {
             <option value="cache">Save a copy (reliable, ${fmtBytes(pv.bytes)})</option><option value="stream">Stream from the publisher</option></select></label>
           <label class="field"><span>Split into cards</span><select id="a-split">
             ${pv.seasons.length ? `<option value="season" selected>One card per season (${pv.seasons.length})</option>` : ""}
-            <option value="count">By number of episodes</option></select></label>
+            <option value="count">By number of episodes</option><option value="rules">Custom sections (title rules)</option></select></label>
           <label class="field" id="a-vol-wrap" ${pv.seasons.length ? "hidden" : ""}><span>Episodes per card</span><input id="a-vol" type="number" min="1" max="100" value="${pv.episodes <= 100 ? Math.max(pv.episodes, 1) : 50}"></label>
           <label class="field"><span>"Latest" card (newest first)</span><select id="a-latest">
             <option value="0">No</option><option value="10">Newest 10</option><option value="20">Newest 20</option></select></label>
@@ -508,19 +508,23 @@ function addPodcastModal() {
         ${pv.seasons.length ? `<div id="a-seasons" class="row" style="margin:6px 0">${pv.seasons.map((x) => `
           <div class="row small" style="gap:6px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 8px">
             ${x.art_url ? `<img class="cover sm" style="width:32px;height:32px" src="${esc(x.art_url)}" alt="">` : ""}<b>${esc(x.label)}</b><span class="muted">${x.episodes}</span></div>`).join("")}</div>` : ""}
+        <label class="field" id="a-rules-wrap" hidden><span>Section rules</span>
+          <textarea id="a-rules" rows="4" placeholder="^Jesse Tree => Jesse Tree {year}&#10;* => Main {school_year}"></textarea>
+          <span class="muted small">One rule per line: <code>title pattern =&gt; card name</code>. The first match wins; <code>*</code> matches everything. Names can use <code>{year}</code> and <code>{school_year}</code> (Aug–Jul, e.g. 2025–26).</span> <span class="muted small">Tip: use "Add without sending", then preview the cards on the podcast page.</span></label>
         <p class="muted small">Each card becomes a playlist in your Yoto library. Link each one to a blank Make Your Own card in the Yoto app.</p>
         <div class="row"><button class="btn primary" id="a-add">Add and send to Yoto</button><button class="btn" id="a-add-only">Add without sending</button></div>`;
       const add = (push, btn) => busy(btn, async () => {
         const res = await api("/api/podcasts", { method: "POST", body: {
           feed_url: url, mode: $("#a-mode", root).value, volume_size: +$("#a-vol", root).value,
           latest_size: +$("#a-latest", root).value, use_group: $("#a-group", root).value === "1", push,
-          split_mode: $("#a-split", root).value,
+          split_mode: $("#a-split", root).value, split_rules: $("#a-rules", root).value,
         } });
         close(); toast(push ? `Added; ${res.sync?.volumes ?? 0} playlists sent to Yoto` : "Added");
         location.hash = `podcasts/${res.id}`;
       });
       $("#a-split", root).addEventListener("change", (e) => {
-        $("#a-vol-wrap", root).hidden = e.target.value === "season";
+        $("#a-vol-wrap", root).hidden = e.target.value !== "count";
+        $("#a-rules-wrap", root).hidden = e.target.value !== "rules";
         const ss = $("#a-seasons", root); if (ss) ss.hidden = e.target.value !== "season";
       });
       $("#a-add", root).addEventListener("click", (e) => { e.preventDefault(); if (!STATUS.auth.connected) { toast("Connect your Yoto account first", true); return; } add(true, e.target); });
@@ -556,12 +560,17 @@ async function renderPodcast(pid) {
     <div class="card"><div class="form">
       <label class="field"><span>Title on cards</span><input id="s-title" value="${esc(p.title)}"></label>
       <label class="field"><span>Audio</span><select id="s-mode"><option value="cache" ${p.mode === "cache" ? "selected" : ""}>Save a copy</option><option value="stream" ${p.mode === "stream" ? "selected" : ""}>Stream from publisher</option></select></label>
-      <label class="field"><span>Split into cards</span><select id="s-split"><option value="count" ${p.split_mode === "season" ? "" : "selected"}>By number of episodes</option><option value="season" ${p.split_mode === "season" ? "selected" : ""}>One card per season</option></select></label>
+      <label class="field"><span>Split into cards</span><select id="s-split"><option value="count" ${p.split_mode === "season" ? "" : "selected"}>By number of episodes</option><option value="season" ${p.split_mode === "season" ? "selected" : ""}>One card per season</option><option value="rules" ${p.split_mode === "rules" ? "selected" : ""}>Custom sections (title rules)</option></select></label>
       <label class="field"><span>Episodes per card</span><input id="s-vol" type="number" min="1" max="100" value="${p.volume_size}"></label>
       <label class="field"><span>"Latest" card size (0 = off)</span><input id="s-latest" type="number" min="0" max="100" value="${p.latest_size}"></label>
       <label class="field"><span>Library group</span><select id="s-group"><option value="1" ${p.use_group ? "selected" : ""}>Yes</option><option value="0" ${p.use_group ? "" : "selected"}>No</option></select></label>
       <label class="field"><span>Auto-update</span><select id="s-enabled"><option value="1" ${p.enabled ? "selected" : ""}>On</option><option value="0" ${p.enabled ? "" : "selected"}>Paused</option></select></label>
-    </div><div class="row" style="margin-top:12px"><button class="btn" id="s-save">Save settings</button>
+    </div>
+    <label class="field" id="s-rules-wrap" style="margin-top:12px" ${p.split_mode === "rules" ? "" : "hidden"}><span>Section rules</span>
+      <textarea id="s-rules" rows="5" style="font-family:ui-monospace,Menlo,monospace">${esc(p.split_rules_text || "")}</textarea>
+      <span class="muted small">One rule per line: <code>title pattern =&gt; card name</code>. The first match wins; <code>*</code> matches everything. Names can use <code>{year}</code> and <code>{school_year}</code> (Aug–Jul, e.g. 2025–26).</span></label>
+    <div id="s-preview" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="s-save">Save settings</button><button class="btn" id="s-prev">Preview cards</button>
       <span class="muted small">Changing how cards are split re-cuts them, so linked physical cards may need relinking.</span></div></div>
     <h2>Cards</h2>
     <div class="grid">${p.volumes.map((v) => `
@@ -602,10 +611,19 @@ async function renderPodcast(pid) {
   $("#s-save").addEventListener("click", (e) => busy(e.target, async () => {
     await api(`/api/podcasts/${pid}`, { method: "PATCH", body: {
       title: $("#s-title").value.trim(), mode: $("#s-mode").value, volume_size: +$("#s-vol").value,
-      split_mode: $("#s-split").value,
+      split_mode: $("#s-split").value, split_rules: $("#s-rules").value,
       latest_size: +$("#s-latest").value, use_group: +$("#s-group").value, enabled: +$("#s-enabled").value,
     } });
     toast("Saved. Send to Yoto to update the cards."); renderPodcast(pid);
+  }));
+  $("#s-split").addEventListener("change", (e) => ($("#s-rules-wrap").hidden = e.target.value !== "rules"));
+  $("#s-prev").addEventListener("click", (e) => busy(e.target, async () => {
+    const res = await api(`/api/podcasts/${pid}/split-preview`, { method: "POST", body: {
+      split_mode: $("#s-split").value, split_rules: $("#s-rules").value, volume_size: +$("#s-vol").value } });
+    $("#s-preview").innerHTML = `<div class="table-wrap"><table><thead><tr><th></th><th>Card</th><th>Episodes</th><th>First → last</th></tr></thead><tbody>${res.map((v) => `
+      <tr><td>${v.art_url ? `<img class="cover sm" style="width:36px;height:36px" src="${esc(v.art_url)}" alt="">` : ""}</td>
+        <td><b>${esc(v.title)}</b></td><td>${v.episodes}</td><td class="small muted">${esc(v.first)} → ${esc(v.last)}</td></tr>`).join("")}</tbody></table></div>
+      <p class="muted small">Preview only. Save settings, then Send to Yoto to apply.</p>`;
   }));
   view.querySelectorAll("[data-card]").forEach((el) => el.addEventListener("click", () => (location.hash = `library/${encodeURIComponent(el.dataset.card)}`)));
   view.querySelectorAll("[data-hide]").forEach((b) => b.addEventListener("click", () => busy(b, async () => {

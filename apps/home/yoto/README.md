@@ -19,6 +19,16 @@ DNS is a proxied CNAME, `yoto.white.fm` → `<tunnel>.cfargotunnel.com`, created
 
 **Split by season** (per podcast) gives one card per season instead, named like "Autumn 2025", with that season's first episode artwork as the card cover and chapter icon. Seasons come from `itunes:season`/`podcast:season` tags when the feed has them, otherwise from a title prefix before `:` ("Autumn: Chapter 1 - …"). The prefix is taken as contiguous runs, so the next year's "Autumn" gets its own card. Episodes without a prefix join the season they were published in. A season with more than 100 episodes is split into parts. If no believable seasons are found, cards are split by episode count instead.
 
+**Custom sections** (per podcast) group episodes by title rules, one per line as `pattern => card name`. The first match wins, `*` matches everything, and names can use `{year}` or `{school_year}` (Aug–Jul, e.g. `2025–26`). Sections don't have to be contiguous, so a series interrupted by a holiday special stays on one card. Cards are ordered by their first episode. Tiny Theologians uses:
+
+```
+^Jesse Tree => Jesse Tree {year}
+^Day \d+:|Easter => Holy Week {year}
+* => A–Z {school_year}
+```
+
+The podcast page previews the resulting cards before you save. In season and section modes, chapters are numbered within each card. A card's art is the image most of its episodes use, preferring anything over the show's default logo.
+
 Volumes are cut from the oldest end, so a new episode only changes the last volume and the Latest card. Changing "episodes per card" re-cuts every volume. A card's ID stays the same, but its contents shift.
 
 ## Yoto sign-in

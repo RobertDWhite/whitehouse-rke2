@@ -116,3 +116,21 @@ def test_migration_adds_columns():
     db._migrate(c)  # idempotent
     assert "split_mode" in [r[1] for r in c.execute("PRAGMA table_info(podcasts)")]
     assert {"season", "image_url"} <= {r[1] for r in c.execute("PRAGMA table_info(episodes)")}
+
+
+def test_sections_by_rules():
+    rules = sync.parse_rules("^Jesse Tree => Jesse Tree {year}\n^Day \\d+:|Easter => Holy Week {year}\n* => A–Z {school_year}")
+    eps = [_ep("A is for X", 1_756_684_800), _ep("Jesse Tree: Day 1", 1_764_547_200, img="jt"),
+           _ep("B is for Y", 1_768_000_000), _ep("Special Easter Announcement", 1_774_224_000, img="logo"),
+           _ep("Day 1: Palms", 1_774_656_000, img="hw"), _ep("Day 2: Dove", 1_774_742_400, img="hw2"),
+           _ep("A is for Z", 1_788_220_800)]
+    got = sync.sections(eps, rules, "logo")
+    assert [(g["label"], len(g["episodes"])) for g in got] == [
+        ("A–Z 2025–26", 2), ("Jesse Tree 2025", 1), ("Holy Week 2026", 3), ("A–Z 2026–27", 1)]
+    assert got[2]["art_url"] == "hw"
+    assert sync.parse_rules(sync.rules_text(rules)) == rules
+    import pytest
+    with pytest.raises(ValueError):
+        sync.parse_rules("(unclosed => x")
+    with pytest.raises(ValueError):
+        sync.parse_rules("no arrow here")
