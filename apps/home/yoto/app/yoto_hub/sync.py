@@ -109,17 +109,41 @@ def body_hash(body: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
 
 
+async def _artwork(podcast: dict[str, Any]):
+    from PIL import Image
+
+    async with httpx.AsyncClient(follow_redirects=True, timeout=60, headers={"User-Agent": feeds.UA}) as c:
+        r = await c.get(podcast["image_url"])
+        r.raise_for_status()
+    return Image.open(io.BytesIO(r.content)).convert("RGBA")
+
+
+async def group_image(podcast: dict[str, Any]) -> str:
+    """Family-library image for the podcast's group (uploaded once)."""
+    key = f"group_image_{podcast['id']}"
+    cached = db.get_setting(key)
+    if cached or not podcast["image_url"]:
+        return cached or ""
+    try:
+        img = (await _artwork(podcast)).convert("RGB")
+        img.thumbnail((600, 600))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=88)
+        image_id = await yoto.upload_family_image(buf.getvalue(), "image/jpeg")
+    except Exception as e:  # noqa: BLE001 - the group works without an image
+        db.log("warn", f"{podcast['title']}: group image upload failed: {e}")
+        return ""
+    db.set_setting(key, image_id)
+    return image_id
+
+
 async def ensure_art(podcast: dict[str, Any]) -> dict[str, Any]:
     """Upload the podcast artwork once as a cover image and a 16x16 icon."""
     if not podcast["image_url"] or (podcast["icon_ref"] and podcast["cover_url"]):
         return podcast
-    async with httpx.AsyncClient(follow_redirects=True, timeout=60, headers={"User-Agent": feeds.UA}) as c:
-        r = await c.get(podcast["image_url"])
-        r.raise_for_status()
-        raw = r.content
     from PIL import Image
 
-    img = Image.open(io.BytesIO(raw)).convert("RGBA")
+    img = await _artwork(podcast)
     updates: dict[str, str] = {}
     if not podcast["icon_ref"]:
         icon = img.resize((16, 16), Image.Resampling.LANCZOS)
@@ -232,11 +256,12 @@ async def _sync_group(p: dict[str, Any]) -> None:
         "SELECT card_id FROM volumes WHERE podcast_id = ? AND card_id != '' ORDER BY idx", (p["id"],))]
     if not cards:
         return
+    image_id = await group_image(p)
     try:
-        g = await yoto.save_group(p["group_id"] or None, p["title"] or "Podcast", cards)
+        g = await yoto.save_group(p["group_id"] or None, p["title"] or "Podcast", cards, image_id)
     except yoto.YotoError as e:
         if e.status == 404 and p["group_id"]:
-            g = await yoto.save_group(None, p["title"] or "Podcast", cards)
+            g = await yoto.save_group(None, p["title"] or "Podcast", cards, image_id)
         else:
             db.log("warn", f"{p['title']}: library group update failed: {e}")
             return

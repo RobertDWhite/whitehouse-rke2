@@ -303,7 +303,7 @@ async function renderLibrary(cardId) {
         e.preventDefault();
         busy(e.target, async () => {
           const ids = [...root.querySelectorAll("input[type=checkbox]:checked")].map((i) => i.value);
-          await api(`/api/groups/${encodeURIComponent(g.id || "new")}`, { method: "PUT", body: { name: $("#g-name", root).value, card_ids: ids } });
+          await api(`/api/groups/${encodeURIComponent(g.id || "new")}`, { method: "PUT", body: { name: $("#g-name", root).value, card_ids: ids, image_id: g.imageId || "" } });
           close(); toast("Group saved"); renderLibrary();
         });
       });
