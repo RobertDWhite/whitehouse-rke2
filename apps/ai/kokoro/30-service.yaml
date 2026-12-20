@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: kokoro
+  namespace: kokoro
+spec:
+  selector:
+    app: kokoro
+  ports:
+    - name: http
+      port: 8880
+      targetPort: http
+---
+# LAN access for Home Assistant (OpenAI TTS integration) on a fixed MetalLB IP,
+# next to qwen-flash-lb (10.99.5.128). No auth; the allow-api NetworkPolicy
+# limits clients to private ranges.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kokoro-lb
+  namespace: kokoro
+spec:
+  type: LoadBalancer
+  loadBalancerIP: 10.99.5.129
+  selector:
+    app: kokoro
+  ports:
+    - name: http
+      port: 8880
+      targetPort: http
