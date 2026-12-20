@@ -34,8 +34,10 @@ CREATE TABLE IF NOT EXISTS podcasts (
   -- volumes always run oldest-first so card contents never shift; latest_size
   -- > 0 adds a rolling "Latest" card with the newest N episodes, newest first
   latest_size   INTEGER NOT NULL DEFAULT 0,
-  -- count: volumes of volume_size; season: one card per season (split if > 100)
+  -- count: volumes of volume_size; season: one card per season; rules: title
+  -- rules -> named sections (split if > 100)
   split_mode    TEXT NOT NULL DEFAULT 'count',
+  split_rules   TEXT NOT NULL DEFAULT '[]',
   group_id      TEXT NOT NULL DEFAULT '',
   use_group     INTEGER NOT NULL DEFAULT 1,
   enabled       INTEGER NOT NULL DEFAULT 1,
@@ -106,6 +108,7 @@ MIGRATIONS = [
     "ALTER TABLE podcasts ADD COLUMN split_mode TEXT NOT NULL DEFAULT 'count'",
     "ALTER TABLE episodes ADD COLUMN season INTEGER",
     "ALTER TABLE episodes ADD COLUMN image_url TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE podcasts ADD COLUMN split_rules TEXT NOT NULL DEFAULT '[]'",
 ]
 
 

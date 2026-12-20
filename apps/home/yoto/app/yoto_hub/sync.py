@@ -8,6 +8,7 @@ earlier cards keep their contents and their linked physical cards keep working.
 from __future__ import annotations
 
 import asyncio
+import collections
 import hashlib
 import io
 import json
@@ -36,7 +37,16 @@ def _year(ts: int) -> str:
     return time.strftime("%Y", time.gmtime(ts)) if ts else ""
 
 
-def seasons(eps: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+def group_art(eps: list[dict[str, Any]], default_art: str = "") -> str:
+    """The image most of a group's episodes use (ties go to the earliest),
+    preferring anything over the show's default artwork."""
+    counts = collections.Counter(e["image_url"] for e in eps if e.get("image_url"))
+    special = collections.Counter({u: n for u, n in counts.items() if u != default_art})
+    best = special or counts
+    return best.most_common(1)[0][0] if best else ""
+
+
+def seasons(eps: list[dict[str, Any]], default_art: str = "") -> list[dict[str, Any]] | None:
     """Group oldest-first episodes into seasons.
 
     Uses itunes:season numbers when the feed has them. Otherwise uses a title
@@ -73,8 +83,80 @@ def seasons(eps: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
             first = r["episodes"][0]["pub_date"]
             r["label"] = f"{r['key'] or 'Extras'} {_year(first)}".strip()
     for r in runs:
-        r["art_url"] = next((e["image_url"] for e in r["episodes"] if e.get("image_url")), "")
+        r["art_url"] = group_art(r["episodes"], default_art)
     return runs
+
+
+def _school_year(ts: int) -> str:
+    """Aug-Jul school year: 2025-09-01 -> "2025–26"."""
+    t = time.gmtime(ts)
+    start = t.tm_year if t.tm_mon >= 8 else t.tm_year - 1
+    return f"{start}–{(start + 1) % 100:02d}"
+
+
+def parse_rules(text_or_list: Any) -> list[dict[str, str]]:
+    """Rules are [{"match": regex, "label": template}]; "*" matches everything.
+
+    Text form, one per line: `regex => label`. Raises ValueError if invalid.
+    """
+    if isinstance(text_or_list, str):
+        try:
+            data = json.loads(text_or_list)
+        except ValueError:
+            data = []
+            for line in text_or_list.splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if "=>" not in line:
+                    raise ValueError(f"missing '=>' in rule: {line}")
+                m, label = line.rsplit("=>", 1)
+                data.append({"match": m.strip(), "label": label.strip()})
+    else:
+        data = text_or_list or []
+    rules = []
+    for r in data:
+        m, label = str(r.get("match", "")).strip(), str(r.get("label", "")).strip()
+        if not m or not label:
+            raise ValueError("each rule needs a pattern and a label")
+        if m != "*":
+            try:
+                re.compile(m, re.I)
+            except re.error as e:
+                raise ValueError(f"bad pattern {m!r}: {e}") from e
+        rules.append({"match": m, "label": label})
+    return rules
+
+
+def rules_text(rules: list[dict[str, str]]) -> str:
+    return "\n".join(f"{r['match']} => {r['label']}" for r in rules)
+
+
+def sections(eps: list[dict[str, Any]], rules: list[dict[str, str]],
+             default_art: str = "") -> list[dict[str, Any]] | None:
+    """Group episodes into named sections by the first rule whose pattern matches
+    the title. Labels may use {year} and {school_year} (Aug–Jul, e.g. 2025–26)
+    of each episode. Sections need not be contiguous; they are ordered by their
+    first episode, so new sections always land after existing ones. Episodes no
+    rule matches go to "Other".
+    """
+    if not eps or not rules:
+        return None
+    compiled = [(None if r["match"] == "*" else re.compile(r["match"], re.I), r["label"]) for r in rules]
+    groups: dict[str, dict[str, Any]] = {}
+    for e in eps:
+        label = "Other"
+        for rx, tmpl in compiled:
+            if rx is None or rx.search(e["title"]):
+                label = tmpl.replace("{year}", _year(e["pub_date"])).replace(
+                    "{school_year}", _school_year(e["pub_date"]) if e["pub_date"] else "")
+                break
+        g = groups.setdefault(label, {"label": label, "episodes": []})
+        g["episodes"].append(e)
+    out = sorted(groups.values(), key=lambda g: (g["episodes"][0]["pub_date"], g["episodes"][0].get("id", 0)))
+    for g in out:
+        g["art_url"] = group_art(g["episodes"], default_art)
+    return out
 
 
 def plan(podcast: dict[str, Any], eps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -86,7 +168,13 @@ def plan(podcast: dict[str, Any], eps: list[dict[str, Any]]) -> list[dict[str, A
         ep["seq"] = n
     name = podcast["title"] or "Podcast"
     out: list[dict[str, Any]] = []
-    groups = seasons(eps) if podcast.get("split_mode") == "season" else None
+    mode = podcast.get("split_mode")
+    groups = None
+    default_art = podcast.get("image_url") or ""
+    if mode == "season":
+        groups = seasons(eps, default_art)
+    elif mode == "rules":
+        groups = sections(eps, parse_rules(podcast.get("split_rules") or "[]"), default_art)
     if groups:
         idx = 0
         for g in groups:
@@ -95,7 +183,7 @@ def plan(podcast: dict[str, Any], eps: list[dict[str, Any]]) -> list[dict[str, A
                 idx += 1
                 part = f" (Part {k})" if len(chunks) > 1 else ""
                 out.append({"idx": idx, "title": f"{name} · {g['label']}{part}",
-                            "episodes": chunk, "art_url": g["art_url"]})
+                            "episodes": chunk, "art_url": g["art_url"], "local_numbers": True})
     else:
         size = max(1, min(MAX_TRACKS, int(podcast["volume_size"])))
         for v, start in enumerate(range(0, len(eps), size), 1):
@@ -123,7 +211,8 @@ def card_body(podcast: dict[str, Any], vol: dict[str, Any], card_id: str = "") -
     total_dur = total_size = 0
     for i, ep in enumerate(vol["episodes"], 1):
         key = f"{i:02d}"
-        label = str(ep["seq"])
+        # numbered within the card for seasons/sections, across the feed otherwise
+        label = str(i) if vol.get("local_numbers") else str(ep["seq"])
         size = int(ep["cache_size"] or ep["length"] or 0)
         dur = int(ep["duration"] or 0)
         total_dur += dur
