@@ -1,0 +1,22 @@
+# Internal (LAN/tailnet) only. Yoto players on the home Wi-Fi fetch podcast
+# audio from /m/... here, so cards play at home but not away from it.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: yoto-hub-internal
+  namespace: yoto
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-internal-white-fm
+  hostnames:
+    - yoto.internal.white.fm
+  rules:
+    # Episodes stream for up to an hour; sync and uploads can take minutes.
+    - timeouts:
+        request: "3600s"
+        backendRequest: "3600s"
+      backendRefs:
+        - name: yoto-hub
+          port: 8080

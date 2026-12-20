@@ -1,0 +1,47 @@
+# Yoto Hub
+
+Manages the family's Yoto players and Make Your Own (MYO) cards at <https://yoto.internal.white.fm> (internal only). It talks to the official Yoto API at api.yotoplay.com.
+
+- **Players**: battery, what's playing, volume, pause/resume/stop, sleep timer, nightlight colour, and every player setting (day/night max volume, day/night times, brightness, nightlight colours, Bluetooth and more).
+- **Library**: browse MYO playlists; rename, reorder and remove chapters; pick chapter icons from Yoto's icon set or upload your own; add tracks by uploading audio (Yoto transcodes and hosts it) or by streaming URL; delete cards; manage library groups.
+- **Podcasts**: the reason this exists. Yoto's own podcast cards show only the latest handful of episodes. Here, every episode a feed has ever listed is kept and split into playlists ("volumes") of up to 100 episodes, oldest first. An optional rolling "Latest" card shows the newest N, newest first. Each podcast's cards go into a Yoto library group. Feeds are checked every 6 hours, and changed cards are rewritten in place, so linked physical cards keep working.
+
+## How podcast audio reaches the players
+
+Each episode gets a short, stable URL, `https://yoto.internal.white.fm/m/<token>.mp3`, and the cards are written as Yoto streaming tracks pointing at it. Publishers (Captivate, for example) serve episodes through tracking redirects with long signed query strings, and Yoto players can fail on links like that. The players only ever see the short URL.
+
+- **Save a copy** (`cache`, the default): episodes are downloaded to the PVC two at a time and served from disk with Range support. Nat Theo is 194 episodes and about 3.5 GB.
+- **Stream** (`stream`): the request is proxied to the publisher on demand. Nothing is stored.
+
+The route is internal only, so podcast cards play on the home Wi-Fi (or over the tailnet), not away from home. Exposing just `/m/` publicly through cloudflared would fix that; it hasn't been done.
+
+Volumes are cut from the oldest end, so a new episode only changes the last volume and the Latest card. Changing "episodes per card" re-cuts every volume. A card's ID stays the same, but its contents shift.
+
+## Yoto sign-in
+
+The Yoto developer app is a public PKCE client. Its client ID is in 1Password ("yoto api", Agent Access vault) and in `21-secret.sops.yaml`. Its allowed callback URL is `https://yoto.internal.white.fm/auth/callback`; Yoto refuses device-code sign-in for third-party clients. Sign in once from the Account tab. Refresh tokens are single-use and rotate on every refresh. The latest one lives in SQLite on the PVC, so losing the PVC means signing in again (and the podcast → card mapping is lost too).
+
+Scopes: `user:content:manage`, `user:icons:manage`, `family:library:manage`, `family:devices:manage`, `family:devices:control`, `offline_access`, `profile`, `openid`.
+
+Player control (live status, volume, pause, nightlight) goes over Yoto's MQTT broker (AWS IoT, WSS on 443) with the user's access token. Settings changes use the REST config endpoint.
+
+## Layout
+
+- `app/yoto_hub/`: FastAPI app. `yoto.py` is the API client (OAuth, REST, MQTT), `feeds.py` parses RSS (including RFC 5005 paged feeds), `sync.py` plans and writes the cards, `media.py` serves and caches episode audio, and `static/` holds the single-page UI (plain JS, no build).
+- `app/tests/`: `python -m pytest app/tests`.
+- The API docs are served by the app at `/api/docs`.
+
+## Building
+
+```sh
+docker buildx build --builder <k8s builder> --platform linux/amd64 \
+  --output "type=image,name=registry.registry.svc.cluster.local:5000/yoto-hub:<ver>,push=true,registry.insecure=true" app
+```
+
+Then pin `newTag` and `digest` in `kustomization.yaml`. Get the digest with `curl -sI -H 'Accept: application/vnd.oci.image.index.v1+json' https://registry.internal.white.fm/v2/yoto-hub/manifests/<ver>`.
+
+## Limits worth knowing
+
+- Yoto states 100 tracks per MYO card. Volumes are capped at 100.
+- Streaming tracks only play on players, not in the Yoto phone app.
+- Yoto documents no rate limits ("fair use"). Card writes are skipped when the content hash hasn't changed.
