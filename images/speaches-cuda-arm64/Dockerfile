@@ -12,7 +12,7 @@
 #     -t registry.internal.white.fm/speaches:0.8.3-cuda-ct2-4.9.4-sm121 images/speaches-cuda-arm64
 
 ARG SPEACHES_IMAGE=ghcr.io/speaches-ai/speaches:0.8.3-cuda@sha256:9abc6968a883e77ead9286c38a6ccf3139dcad518b783deeebb7be2ced50e972
-ARG CUDA_DEVEL_IMAGE=nvidia/cuda:12.9.0-cudnn-devel-ubuntu24.04
+ARG CUDA_DEVEL_IMAGE=nvidia/cuda:12.9.2-cudnn-devel-ubuntu24.04
 ARG CT2_VERSION=4.9.4
 # GB10 is compute capability 12.1; CUDA 12.9 is the first toolkit that targets it.
 ARG CUDA_ARCHS=121
