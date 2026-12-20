@@ -1,7 +1,7 @@
 # matrix-stack
 
 Synapse homeserver for `white.fm` (served at `matrix.white.fm`), with Element,
-Cinny and FluffyChat web clients, hookshot, maubot, Postgres and Redis.
+Cinny and FluffyChat web clients, hookshot, Postgres and Redis.
 
 ## Post-quantum status
 
