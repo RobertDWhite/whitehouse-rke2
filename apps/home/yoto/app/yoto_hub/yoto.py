@@ -297,12 +297,20 @@ async def groups() -> list[dict[str, Any]]:
 
 
 async def save_group(group_id: str | None, name: str, card_ids: list[str], image_id: str = "") -> dict[str, Any]:
-    body: dict[str, Any] = {"name": name[:100], "items": [{"contentId": c} for c in card_ids]}
-    if image_id:
-        body["imageId"] = image_id
+    # imageId is required by the API even when empty ("Invalid request body").
+    body: dict[str, Any] = {
+        "name": name[:100],
+        "imageId": image_id or "",
+        "items": [{"contentId": c} for c in card_ids],
+    }
     if group_id:
         return await request("PUT", f"/card/family/library/groups/{group_id}", json=body)
     return await request("POST", "/card/family/library/groups", json=body)
+
+
+async def upload_family_image(image: bytes, mime: str) -> str:
+    data = await request("POST", "/media/family/images", content=image, headers={"Content-Type": mime})
+    return data.get("imageId", "")
 
 
 async def delete_group(group_id: str) -> None:

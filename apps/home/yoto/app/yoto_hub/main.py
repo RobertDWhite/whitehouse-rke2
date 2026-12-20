@@ -365,8 +365,10 @@ async def groups():
 
 
 @app.put("/api/groups/{group_id}")
-async def save_group(group_id: str, name: str = Body(...), card_ids: list[str] = Body(...)):
-    return await yoto.save_group(None if group_id == "new" else group_id, name, card_ids)
+async def save_group(
+    group_id: str, name: str = Body(...), card_ids: list[str] = Body(...), image_id: str = Body("")
+):
+    return await yoto.save_group(None if group_id == "new" else group_id, name, card_ids, image_id)
 
 
 @app.delete("/api/groups/{group_id}")
