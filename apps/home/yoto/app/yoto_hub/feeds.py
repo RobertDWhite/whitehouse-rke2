@@ -45,6 +45,8 @@ class FeedEpisode:
     mime: str
     length: int
     duration: int
+    season: int | None = None
+    image_url: str = ""
 
 
 @dataclass
@@ -85,6 +87,13 @@ def _text(el: Element | None, path: str) -> str:
         return ""
     found = el.find(path, NS)
     return (found.text or "").strip() if found is not None and found.text else ""
+
+
+def _int(text: str) -> int | None:
+    try:
+        return int(text.strip())
+    except (AttributeError, ValueError):
+        return None
 
 
 def parse_feed(xml: bytes) -> Feed:
@@ -128,6 +137,9 @@ def parse_feed(xml: bytes) -> Feed:
                 mime=mime,
                 length=length,
                 duration=parse_duration(_text(item, "itunes:duration")),
+                season=_int(_text(item, "itunes:season") or _text(item, "podcast:season")),
+                image_url=(item.find("itunes:image", NS).get("href", "")
+                           if item.find("itunes:image", NS) is not None else ""),
             )
         )
     return feed
@@ -176,18 +188,21 @@ def store_feed(podcast_id: int, feed: Feed) -> dict[str, int]:
             if cur is None:
                 c.execute(
                     "INSERT INTO episodes (podcast_id, guid, title, pub_date, enclosure_url, "
-                    "enclosure_type, length, duration, token) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "enclosure_type, length, duration, token, season, image_url) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (podcast_id, ep.guid, ep.title, ep.pub_date, ep.url, ep.mime,
-                     ep.length, ep.duration, new_token()),
+                     ep.length, ep.duration, new_token(), ep.season, ep.image_url),
                 )
                 added += 1
             else:
                 c.execute(
                     "UPDATE episodes SET title = ?, pub_date = ?, enclosure_url = ?, "
+                    "season = ?, image_url = ?, "
                     "enclosure_type = ?, duration = CASE WHEN ? > 0 THEN ? ELSE duration END, "
                     "length = CASE WHEN cache_state = 'done' THEN length ELSE ? END "
                     "WHERE id = ?",
-                    (ep.title, ep.pub_date, ep.url, ep.mime, ep.duration, ep.duration,
+                    (ep.title, ep.pub_date, ep.url, ep.season, ep.image_url,
+                     ep.mime, ep.duration, ep.duration,
                      ep.length, cur["id"]),
                 )
                 updated += 1

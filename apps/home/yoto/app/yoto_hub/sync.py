@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import io
 import json
+import re
 import time
 from typing import Any
 
@@ -28,31 +29,95 @@ def episodes_for(podcast_id: int) -> list[dict[str, Any]]:
     )
 
 
+_PREFIX = re.compile(r"^\s*([^:]{1,40}?)\s*:")
+
+
+def _year(ts: int) -> str:
+    return time.strftime("%Y", time.gmtime(ts)) if ts else ""
+
+
+def seasons(eps: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """Group oldest-first episodes into seasons.
+
+    Uses itunes:season numbers when the feed has them. Otherwise uses a title
+    prefix before ':' ("Autumn: Chapter 1 - ..."), as contiguous runs, so a
+    second "Autumn" a year later becomes its own season. Episodes without a
+    prefix ("Winter Special - ...") join the season they were published in.
+    Returns None when no believable seasons are found.
+    """
+    if not eps:
+        return None
+    runs: list[dict[str, Any]] = []
+    numbered = any(e.get("season") is not None for e in eps)
+    for e in eps:
+        if numbered:
+            key = e.get("season")
+        else:
+            m = _PREFIX.match(e["title"])
+            key = m.group(1).strip() if m else None
+        if key is None or (runs and runs[-1]["key"] == key):
+            if not runs:
+                runs.append({"key": key, "episodes": []})
+            runs[-1]["episodes"].append(e)
+        else:
+            runs.append({"key": key, "episodes": [e]})
+    if numbered:
+        for r in runs:
+            r["label"] = f"Season {r['key']}" if r["key"] is not None else "Extras"
+    else:
+        # a prefix that changes every episode ("Ep 12: ...") isn't a season
+        singles = sum(1 for r in runs if len(r["episodes"]) == 1)
+        if len(runs) < 2 or singles > len(runs) / 2:
+            return None
+        for r in runs:
+            first = r["episodes"][0]["pub_date"]
+            r["label"] = f"{r['key'] or 'Extras'} {_year(first)}".strip()
+    for r in runs:
+        r["art_url"] = next((e["image_url"] for e in r["episodes"] if e.get("image_url")), "")
+    return runs
+
+
 def plan(podcast: dict[str, Any], eps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Work out which episodes go on which card. Returns [{idx, title, episodes}]."""
+    """Work out which episodes go on which card.
+
+    Returns [{idx, title, episodes, art_url}]; idx 0 is the Latest card.
+    """
     for n, ep in enumerate(eps, 1):
         ep["seq"] = n
-    size = max(1, min(MAX_TRACKS, int(podcast["volume_size"])))
     name = podcast["title"] or "Podcast"
-    out = []
-    for v, start in enumerate(range(0, len(eps), size), 1):
-        chunk = eps[start : start + size]
-        out.append(
-            {
-                "idx": v,
-                "title": f"{name} · Vol {v} ({chunk[0]['seq']}–{chunk[-1]['seq']})",
-                "episodes": chunk,
-            }
-        )
+    out: list[dict[str, Any]] = []
+    groups = seasons(eps) if podcast.get("split_mode") == "season" else None
+    if groups:
+        idx = 0
+        for g in groups:
+            chunks = [g["episodes"][i : i + MAX_TRACKS] for i in range(0, len(g["episodes"]), MAX_TRACKS)]
+            for k, chunk in enumerate(chunks, 1):
+                idx += 1
+                part = f" (Part {k})" if len(chunks) > 1 else ""
+                out.append({"idx": idx, "title": f"{name} · {g['label']}{part}",
+                            "episodes": chunk, "art_url": g["art_url"]})
+    else:
+        size = max(1, min(MAX_TRACKS, int(podcast["volume_size"])))
+        for v, start in enumerate(range(0, len(eps), size), 1):
+            chunk = eps[start : start + size]
+            out.append(
+                {
+                    "idx": v,
+                    "title": f"{name} · Vol {v} ({chunk[0]['seq']}–{chunk[-1]['seq']})",
+                    "episodes": chunk,
+                    "art_url": "",
+                }
+            )
     latest = int(podcast.get("latest_size") or 0)
     if latest > 0 and eps:
         chunk = list(reversed(eps[-min(latest, MAX_TRACKS):]))
-        out.insert(0, {"idx": 0, "title": f"{name} · Latest", "episodes": chunk})
+        art = next((e.get("image_url") for e in chunk if e.get("image_url")), "") if groups else ""
+        out.insert(0, {"idx": 0, "title": f"{name} · Latest", "episodes": chunk, "art_url": art})
     return out
 
 
 def card_body(podcast: dict[str, Any], vol: dict[str, Any], card_id: str = "") -> dict[str, Any]:
-    icon = podcast.get("icon_ref") or ""
+    icon = vol.get("icon_ref") or podcast.get("icon_ref") or ""
     display = {"icon16x16": icon} if icon else {}
     chapters = []
     total_dur = total_size = 0
@@ -92,8 +157,9 @@ def card_body(podcast: dict[str, Any], vol: dict[str, Any], card_id: str = "") -
         "category": "stories",
         "media": {"duration": total_dur, "fileSize": total_size, "hasStreams": True},
     }
-    if podcast.get("cover_url"):
-        metadata["cover"] = {"imageL": podcast["cover_url"]}
+    cover = vol.get("cover_url") or podcast.get("cover_url")
+    if cover:
+        metadata["cover"] = {"imageL": cover}
     body: dict[str, Any] = {
         "title": vol["title"][:140],
         "content": {"chapters": chapters, "playbackType": "linear", "config": {}},
@@ -109,13 +175,43 @@ def body_hash(body: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
 
 
-async def _artwork(podcast: dict[str, Any]):
+async def _fetch_image(url: str):
     from PIL import Image
 
     async with httpx.AsyncClient(follow_redirects=True, timeout=60, headers={"User-Agent": feeds.UA}) as c:
-        r = await c.get(podcast["image_url"])
+        r = await c.get(url)
         r.raise_for_status()
     return Image.open(io.BytesIO(r.content)).convert("RGBA")
+
+
+async def _artwork(podcast: dict[str, Any]):
+    return await _fetch_image(podcast["image_url"])
+
+
+async def art_refs(url: str) -> dict[str, str]:
+    """Upload an image once as a Yoto cover and a 16x16 icon; cached by URL."""
+    if not url:
+        return {}
+    key = "art:" + hashlib.sha1(url.encode()).hexdigest()
+    cached = db.get_setting(key)
+    if cached:
+        return cached
+    from PIL import Image
+
+    img = await _fetch_image(url)
+    icon = img.resize((16, 16), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    icon.save(buf, "PNG")
+    res = await yoto.upload_icon(buf.getvalue(), f"art-{key[4:16]}.png")
+    refs = {"icon_ref": f"yoto:#{res['mediaId']}" if res.get("mediaId") else ""}
+    cover = img.convert("RGB")
+    cover.thumbnail((1200, 1200))
+    buf = io.BytesIO()
+    cover.save(buf, "JPEG", quality=88)
+    res = await yoto.upload_cover(buf.getvalue(), "image/jpeg", "podcast")
+    refs["cover_url"] = res.get("mediaUrl", "")
+    db.set_setting(key, refs)
+    return refs
 
 
 async def group_image(podcast: dict[str, Any]) -> str:
@@ -199,6 +295,12 @@ async def push_podcast(podcast_id: int, force: bool = False) -> dict[str, Any]:
         except Exception as e:  # noqa: BLE001 - art is optional
             db.log("warn", f"{p['title']}: artwork upload failed: {e}")
         vols = plan(p, episodes_for(podcast_id))
+        for vol in vols:
+            if vol.get("art_url"):
+                try:
+                    vol.update(await art_refs(vol["art_url"]))
+                except Exception as e:  # noqa: BLE001 - fall back to podcast art
+                    db.log("warn", f"{p['title']}: season artwork failed: {e}")
         existing = {v["idx"]: v for v in db.rows("SELECT * FROM volumes WHERE podcast_id = ?", (podcast_id,))}
         created = updated = unchanged = 0
         wanted = set()

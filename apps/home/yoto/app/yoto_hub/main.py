@@ -149,7 +149,13 @@ async def search_podcasts(q: str):
 async def preview_podcast(feed_url: str = Body(..., embed=True)):
     feed = await feeds.fetch_feed(media.http(), feed_url)
     eps = sorted(feed.episodes, key=lambda e: e.pub_date)
+    groups = sync.seasons([
+        {"title": e.title, "pub_date": e.pub_date, "season": e.season, "image_url": e.image_url} for e in eps
+    ])
     return {
+        "seasons": [
+            {"label": g["label"], "episodes": len(g["episodes"]), "art_url": g["art_url"]} for g in groups or []
+        ],
         "title": feed.title,
         "author": feed.author,
         "image_url": feed.image_url,
@@ -168,15 +174,20 @@ async def add_podcast(
     volume_size: int = Body(50),
     latest_size: int = Body(0),
     use_group: bool = Body(True),
+    split_mode: str = Body("count"),
     push: bool = Body(False),
 ):
     if mode not in ("cache", "stream"):
         raise HTTPException(400, "mode must be cache or stream")
+    if split_mode not in ("count", "season"):
+        raise HTTPException(400, "split_mode must be count or season")
     if db.row("SELECT id FROM podcasts WHERE feed_url = ?", (feed_url,)):
         raise HTTPException(409, "already added")
     pid = db.execute(
-        "INSERT INTO podcasts (feed_url, mode, volume_size, latest_size, use_group) VALUES (?,?,?,?,?)",
-        (feed_url, mode, max(1, min(100, volume_size)), max(0, min(100, latest_size)), int(use_group)),
+        "INSERT INTO podcasts (feed_url, mode, volume_size, latest_size, use_group, split_mode) "
+        "VALUES (?,?,?,?,?,?)",
+        (feed_url, mode, max(1, min(100, volume_size)), max(0, min(100, latest_size)), int(use_group),
+         split_mode),
     )
     try:
         counts = await sync.refresh_feed(pid)
@@ -207,12 +218,14 @@ async def get_podcast(pid: int):
 
 @app.patch("/api/podcasts/{pid}")
 async def update_podcast(pid: int, changes: dict[str, Any] = Body(...)):
-    allowed = {"title", "mode", "volume_size", "latest_size", "enabled", "use_group"}
+    allowed = {"title", "mode", "volume_size", "latest_size", "enabled", "use_group", "split_mode"}
     bad = set(changes) - allowed
     if bad:
         raise HTTPException(400, f"cannot change {sorted(bad)}")
     if "mode" in changes and changes["mode"] not in ("cache", "stream"):
         raise HTTPException(400, "mode must be cache or stream")
+    if "split_mode" in changes and changes["split_mode"] not in ("count", "season"):
+        raise HTTPException(400, "split_mode must be count or season")
     if "volume_size" in changes:
         changes["volume_size"] = max(1, min(100, int(changes["volume_size"])))
     if "latest_size" in changes:
