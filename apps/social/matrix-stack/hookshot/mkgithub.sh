@@ -1,35 +1,63 @@
 #!/usr/bin/env bash
 # GitHub repo notifications through hookshot (replaces the maubot GitHub plugin).
 #
-#   1) in the synapse pod: invite @webhooks:white.fm to the GitHub room, wait
-#      for it to join, and write the "github" generic-hook state event with
+#   1) in the synapse pod: invite @webhooks:white.fm to the target room, wait
+#      for it to join, and write a generic-hook state event with
 #      transforms/github.js as its transformation function (re-running keeps
 #      the same hookId and only refreshes the transform)
-#   2) on this machine: for every repo in REPOS, delete webhooks that point at
+#   2) on this machine: for every repo, delete webhooks that point at
 #      maubot.white.fm and create (or update) one pointing at the hookshot URL
+#
+# Targets (pick one with --target, default github):
+#   github  "GitHub" room   <- RobertDWhite personal repos (list below)
+#   w3rdw   "W3RDW" room    <- every non-archived repo in the W3RDW org
 #
 # The webhook URL is a bearer credential: it never goes to stdout or a file,
 # only into GitHub's webhook config. Needs kubectl and gh (repo scope).
+# Per-repo hooks do not cover repos created later: re-run after adding one.
 #
 # Usage:
-#   matrix-stack/hookshot/mkgithub.sh [--transform-only] [repo ...]
+#   matrix-stack/hookshot/mkgithub.sh [--target github|w3rdw] [--transform-only] [repo ...]
 set -euo pipefail
 
-ROOM='!FUkfQLpytLsNQyRrXq:white.fm'   # "GitHub" room, formerly fed by maubot
-NAME="github"
 AS_USER="@robert:white.fm"
-OWNER="RobertDWhite"
 EVENTS='["push","pull_request","pull_request_review","issues","issue_comment","release","fork","star","gollum","repository","meta"]'
-REPOS=(
-  whitehouse-rke2 WhiteMatterTech home-assistant ansible-role-rke2
-  docker-compose-files hugo-PaperMod-WhiteMatterMod homeOps macos_scripts
-  windows_scripts IoT-ports t_installed_module_versions unraid
-  graylog_docker-compose hugo-webserver-docker arduino_mq-3b harbor-registry
-  nginx-proxy-manager python_scripts
-)
 
+TARGET="github"
 TRANSFORM_ONLY=0
-if [[ "${1:-}" == "--transform-only" ]]; then TRANSFORM_ONLY=1; shift; fi
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --target) TARGET="${2:?--target needs a value}"; shift 2 ;;
+    --transform-only) TRANSFORM_ONLY=1; shift ;;
+    --) shift; break ;;
+    -*) echo "error: unknown option $1" >&2; exit 64 ;;
+    *) break ;;
+  esac
+done
+
+case "$TARGET" in
+  github)
+    ROOM='!FUkfQLpytLsNQyRrXq:white.fm'   # "GitHub" room, formerly fed by maubot
+    NAME="github"
+    OWNER="RobertDWhite"
+    REPOS=(
+      whitehouse-rke2 WhiteMatterTech home-assistant ansible-role-rke2
+      docker-compose-files hugo-PaperMod-WhiteMatterMod homeOps macos_scripts
+      windows_scripts IoT-ports t_installed_module_versions unraid
+      graylog_docker-compose hugo-webserver-docker arduino_mq-3b harbor-registry
+      nginx-proxy-manager python_scripts
+    )
+    ;;
+  w3rdw)
+    ROOM='!sjpZHlSpoTujvDwqHg:white.fm'   # "W3RDW" room
+    NAME="github-w3rdw"
+    OWNER="W3RDW"
+    REPOS=()
+    while IFS= read -r r; do [[ -n "$r" ]] && REPOS+=("$r"); done < <(
+      gh repo list "$OWNER" -L 200 --no-archived --json name --jq '.[].name')
+    ;;
+  *) echo "error: unknown --target $TARGET" >&2; exit 64 ;;
+esac
 if [[ $# -gt 0 ]]; then REPOS=("$@"); fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
