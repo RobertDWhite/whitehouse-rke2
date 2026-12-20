@@ -1,0 +1,17 @@
+# koito.internal.white.fm: internal (LAN/tailnet) only. Koito has its own login.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: koito-internal
+  namespace: koito
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-internal-white-fm
+  hostnames:
+    - koito.internal.white.fm
+  rules:
+    - backendRefs:
+        - name: koito
+          port: 4110

@@ -1,0 +1,79 @@
+# Koito: self-hosted scrobble tracker with a ListenBrainz-compatible API
+# (/apis/listenbrainz/1). Music Assistant's ListenBrainz scrobbler posts every
+# play here. SQLite lives on the koito-data volume.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: koito
+  namespace: koito
+  labels:
+    app: koito
+  annotations:
+    renovatebot/update-container-image: "true"
+spec:
+  replicas: 1
+  # RWO volume: surge pods can't attach it.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: koito
+  template:
+    metadata:
+      labels:
+        app: koito
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: koito
+          image: gabehf/koito
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 4110
+          env:
+            - name: KOITO_CONFIG_DIR
+              value: /etc/koito
+            - name: KOITO_FORCE_TZ
+              value: America/New_York
+            # Stats are visible only after signing in.
+            - name: KOITO_LOGIN_GATE
+              value: "true"
+          startupProbe:
+            httpGet: {path: /apis/web/v1/health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /apis/web/v1/health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /apis/web/v1/health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /etc/koito
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: koito-data
+        - name: tmp
+          emptyDir: {}
