@@ -1,10 +1,10 @@
-# GPU Whisper for Riffado: faster-whisper (CTranslate2) behind an
-# OpenAI-compatible /v1/audio/transcriptions.
+# GPU Whisper for Riffado and clean-audio: faster-whisper (CTranslate2) behind
+# an OpenAI-compatible /v1/audio/transcriptions.
 #
-# Lives on rke2-node-50 and, since 2026-12-17, runs on its CPU (int8): the RTX
-# 5090 is dedicated to one LLM (qwen-flash's 5090 server). The GB10 (node-10)
-# cannot take it either: the arm64 CUDA image carries a CPU-only CTranslate2.
-# See README.md.
+# Runs on the GB10 (rke2-node-10, sm_121) since 2026-12-20. Upstream's arm64
+# image carries a CPU-only CTranslate2, so the image is our own build with
+# CTranslate2 compiled for CUDA (images/speaches-cuda-arm64). The RTX 5090 on
+# node-50 stays dedicated to qwen-5090. See README.md.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -28,15 +28,20 @@ spec:
     spec:
       # Same GPU-slot race as nemotron-transcribe (see 54-nemotron-deployment.yaml).
       priorityClassName: high-priority
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: kubernetes.io/hostname
-                    operator: In
-                    values:
-                      - rke2-node-50
+      runtimeClassName: nvidia
+      nodeSelector:
+        kubernetes.io/hostname: rke2-node-10
+      # The dedicated toleration also exempts the pod from the
+      # keep-general-pods-off-node-10 admission policy.
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: llm
+          effect: PreferNoSchedule
+        - key: dedicated
+          operator: Equal
+          value: llm
+          effect: NoSchedule
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -77,17 +82,15 @@ spec:
               drop: [ALL]
       containers:
         - name: speaches
-          image: ghcr.io/speaches-ai/speaches
+          image: registry.internal.white.fm/speaches
           ports:
             - name: http
               containerPort: 8000
           env:
             - name: WHISPER__INFERENCE_DEVICE
-              value: cpu
+              value: cuda
             - name: WHISPER__COMPUTE_TYPE
-              value: int8
-            - name: WHISPER__CPU_THREADS
-              value: "8"
+              value: float16
             # Keep the model resident: a cold load costs more than the VRAM.
             # speaches 0.8.x reads this as WHISPER__TTL; STT_MODEL_TTL and
             # PRELOAD_MODELS were silently ignored (model offloaded after 300s).
@@ -110,9 +113,12 @@ spec:
             requests:
               cpu: 500m
               memory: 2Gi
+            # GB10 memory is unified: CUDA allocations count against this
+            # limit. The fp16 model, CUDA context and decode buffers use ~3-4 GiB.
             limits:
               cpu: "8"
-              memory: 8Gi
+              memory: 10Gi
+              nvidia.com/gpu: 1
           # 0.8.x has no preload setting: load the model onto the GPU once the
           # server is up so the first transcription doesn't pay the ~55s load.
           # Never fails the hook; a miss just means a lazy load later.

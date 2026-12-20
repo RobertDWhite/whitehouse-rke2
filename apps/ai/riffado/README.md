@@ -12,22 +12,26 @@ https://github.com/riffado/riffado (AGPL-3.0).
 | `riffado` (Next.js app) | Deployment, `riffado.internal.white.fm` | The app itself. |
 | `riffado-postgres` | StatefulSet on Longhorn | Postgres 16. Longhorn, not NFS: Postgres on NFS is a corruption risk. |
 | `riffado-postgres-logical-backup` | CronJob 05:40 daily | `pg_dump` to the Synology so the DB is recoverable even if Longhorn is not. 14-day retention. |
-| `speaches` | Deployment, CPU on rke2-node-50 | faster-whisper behind an OpenAI-compatible `/v1/audio/transcriptions`. Loads `large-v3-turbo` in int8 and keeps it resident. |
+| `speaches` | Deployment, GPU on rke2-node-10 (GB10) | faster-whisper behind an OpenAI-compatible `/v1/audio/transcriptions`. Loads `large-v3-turbo` in fp16 and keeps it resident. Also serves clean-audio-mcp. |
 | `nemotron-transcribe` | Deployment, GPU on rke2-node-10 (GB10) | NVIDIA Nemotron 3.5 Transcribe (NVFP4) on an on-demand vLLM, with speaker labels. See below. |
 | `summary-llm` | Deployment (nginx) | Summary proxy in front of `qwen-flash` on the GB10. See below. |
 | Audio + backups | NFS `10.100.1.20:/volume1/Personal`, subPaths `Riffado/audio`, `Riffado/db-backups` | Permanent storage on the NAS, same share Gramps uses. |
 
 Summaries use `qwen4-35b-a3b` on the GB10 through `summary-llm`.
 
-## Why speaches runs on node-50's CPU
+## Why speaches uses a custom image on the GB10
 
-Since 2026-12-17 the RTX 5090 holds a single LLM (qwen-flash's 5090 server),
-so speaches runs faster-whisper in int8 on node-50's CPU (8 threads). It
-cannot use the GB10 either: the arm64 speaches image ships a CPU-only
-CTranslate2 ("This CTranslate2 package was not compiled with CUDA support",
-verified 2026-09-19 on rke2-node-10), and whisper.cpp's CUDA image is
-amd64-only as well. Putting Whisper back on a GPU needs a CUDA build of
-CTranslate2 for arm64.
+The RTX 5090 on node-50 is dedicated to qwen-5090, so Whisper runs on the
+GB10 (node-10, compute capability 12.1). Upstream's arm64 speaches image ships
+a CPU-only CTranslate2 ("This CTranslate2 package was not compiled with CUDA
+support"), so `images/speaches-cuda-arm64` rebuilds CTranslate2 4.9.4 with
+CUDA 12.9 and cuDNN 9 for `sm_121` and swaps it into upstream's image. Build it
+on the in-cluster arm64 BuildKit pod (node-10, `dedicated=llm` toleration):
+see that directory's README. When Renovate bumps speaches, rebuild the image
+on the new upstream digest before moving the tag.
+
+From 2026-12-17 to 2026-12-20 speaches ran in int8 on node-50's CPU, about
+4-5x slower than on a GPU.
 
 ## First run
 
