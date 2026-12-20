@@ -78,17 +78,14 @@ def req(method, path, token=None, body=None):
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"{method} {path} -> {e.code} {e.read().decode()}") from None
 
-# The synapse config has `registration_shared_secret: "/secrets/..."` (the
-# literal path string, not the file contents) — there's no `..._path` directive
-# in this homeserver.yaml, so synapse uses that string verbatim as the HMAC key.
-# Read it from the rendered config so we follow whatever's actually configured.
-import re
-with open("/config-rendered/homeserver.yaml") as f:
-    m = re.search(r'^registration_shared_secret:\s*"([^"]+)"', f.read(), re.M)
-if not m:
-    print("could not find registration_shared_secret in homeserver.yaml", file=sys.stderr)
+# synapse reads the HMAC key from registration_shared_secret_path
+# (/secrets/registration_shared_secret, mounted from the SOPS-encrypted
+# synapse-secrets Secret); read the same file here.
+with open("/secrets/registration_shared_secret") as f:
+    SHARED_SECRET = f.read().strip().encode()
+if not SHARED_SECRET:
+    print("empty /secrets/registration_shared_secret", file=sys.stderr)
     sys.exit(3)
-SHARED_SECRET = m.group(1).encode()
 
 # 1. mint a one-shot server admin
 admin_user = "mkwebhook-" + secrets.token_hex(4)
