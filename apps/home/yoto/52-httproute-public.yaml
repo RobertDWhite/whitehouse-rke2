@@ -1,0 +1,32 @@
+# Public, via the Cloudflare tunnel: ONLY the episode audio, so podcast cards
+# play away from home. Paths are /m/<random token>.<ext>; anything else on
+# yoto.white.fm has no route (404). The UI and API stay on the internal route.
+# At home, Technitium's *.white.fm wildcard sends players straight to Envoy.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: yoto-hub-public
+  namespace: yoto
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-white-fm
+  hostnames:
+    - yoto.white.fm
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /m/
+          method: GET
+        - path:
+            type: PathPrefix
+            value: /m/
+          method: HEAD
+      timeouts:
+        request: "3600s"
+        backendRequest: "3600s"
+      backendRefs:
+        - name: yoto-hub
+          port: 8080
