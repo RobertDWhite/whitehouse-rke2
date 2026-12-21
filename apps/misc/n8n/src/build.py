@@ -319,7 +319,7 @@ arr.dump()
 
 # ---------------------------------------------------------------- deliveries
 dl = Workflow("homeDeliveries01", "Home: deliveries",
-              "Every 10 minutes: Home Assistant Mail and Packages sensors -> out for delivery / delivered / "
+              "Every 10 minutes: the deliveries app's package list -> due today / delivered / "
               "exception / USPS mail count in the delivery room.")
 dl.chain(dl.schedule("Every 10 minutes", [0, 0], "*/10 * * * *"), dl.code("Check deliveries", [260, 0], "delivery_poll"))
 dl.dump()

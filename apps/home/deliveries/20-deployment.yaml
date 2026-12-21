@@ -1,0 +1,68 @@
+# deliveries: what USPS, FedEx and UPS say is coming to the house, read from
+# their notification mail. Script: src/deliveries.py. No volume: everything is
+# rebuilt from the mailbox at start.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deliveries
+  namespace: deliveries
+  labels:
+    app: deliveries
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: deliveries
+  template:
+    metadata:
+      labels:
+        app: deliveries
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: deliveries
+          image: python
+          command: [python3, -u, /app/deliveries.py]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: TZ
+              value: America/New_York
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: POLL_SECONDS
+              value: "300"
+          envFrom:
+            - secretRef:
+                name: deliveries-env
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: script
+          configMap:
+            name: deliveries-script

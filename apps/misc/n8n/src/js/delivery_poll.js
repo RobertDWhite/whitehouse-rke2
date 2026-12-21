@@ -1,70 +1,70 @@
 //@include lib_common
 //@include lib_ha
-// Every 10 minutes: read Home Assistant's Mail and Packages sensors (that
-// integration owns the mailbox login) and post changes to the delivery room:
-// out for delivery, delivered (with the doorbell's last package detection),
-// exceptions, and the day's USPS Informed Delivery mail count.
-// Mail and Packages counts today's emails, so counts fall back to 0 at
-// midnight; only increases are announced.
+// Every 10 minutes: read the deliveries app (apps/home/deliveries), which keeps
+// one record per tracking number from the carriers' own mail, and post changes
+// to the delivery room: due today, delivered (with the doorbell's last package
+// detection), exceptions, the day's USPS mail count, and carriers that stopped
+// being readable. Quiet before 7:00.
 const room = env('DELIVERY_ROOM', 'PROTECT');
-const prefix = env('MAIL_PACKAGES_PREFIX', '');
 const doorbell = env('DELIVERY_DOORBELL_EVENT', '');
-const states = await ha('GET', '/api/states');
-const re = new RegExp(`^sensor\\.${prefix || '.+?'}_mail_(.+)_(delivering|delivered|exception)$`);
-const label = (c) => ({ usps: 'USPS', ups: 'UPS', fedex: 'FedEx', dhl: 'DHL', amazon: 'Amazon', home_depot: 'Home Depot',
-  royal_mail: 'Royal Mail', etsy: 'Etsy', shopify: 'Shopify' }[c] || c.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()));
-const now = {};
-let mail = null;
-let doorbellAt = null;
-for (const s of states) {
-  const m = s.entity_id.match(re);
-  if (m) {
-    const carrier = m[1].replace(/_packages$/, '');
-    // "packages_delivered" etc. are the all-carrier totals.
-    if (carrier === 'packages' || carrier === '') continue;
-    const n = Number(s.state);
-    if (Number.isFinite(n)) now[`${carrier}:${m[2]}`] = n;
-  } else if (/^sensor\..+_mail_usps_mail$/.test(s.entity_id) && (!prefix || s.entity_id.startsWith(`sensor.${prefix}_mail_`))) {
-    mail = Number(s.state);
-  } else if (doorbell ? s.entity_id === doorbell : /^event\..*doorbell.*_package$/.test(s.entity_id)) {
-    const t = Date.parse(s.state);
-    if (Number.isFinite(t) && (!doorbellAt || t > doorbellAt)) doorbellAt = t;
-  }
+const zone = env('GENERIC_TIMEZONE', 'America/New_York');
+const now = new Date();
+if (Number(now.toLocaleString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: zone })) < 7) {
+  return [{ json: { quiet: true } }];
 }
+const data = await helpers.httpRequest({ method: 'GET', url: `${env('DELIVERIES_URL')}/api/packages`, json: true, timeout: 20000 });
+const today = now.toLocaleDateString('en-CA', { timeZone: zone });
 const state = $getWorkflowStaticData('global');
-const first = !state.counts;
-const before = state.counts || {};
-state.counts = now;
-const today = new Date().toLocaleDateString('en-CA', { timeZone: env('GENERIC_TIMEZONE', 'America/New_York') });
-if (first) {
-  state.mailDay = today;
-  state.mailCount = mail ?? 0;
-  return [{ json: { baseline: true, sensors: Object.keys(now).length } }];
-}
-const time = (t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: env('GENERIC_TIMEZONE', 'America/New_York') });
+const first = !state.announced;
+const announced = state.announced || {};
 const lines = [];
-const sorted = Object.keys(now).sort();
-for (const kind of ['exception', 'delivering', 'delivered']) {
-  for (const key of sorted.filter((k) => k.endsWith(`:${kind}`))) {
-    const add = now[key] - (before[key] || 0);
-    if (add <= 0) continue;
-    const name = label(key.split(':')[0]);
-    const n = add > 1 ? ` (${add})` : '';
-    if (kind === 'exception') lines.push(`⚠️ ${name}: delivery exception${n}`);
-    else if (kind === 'delivering') lines.push(`🚚 ${name}: out for delivery${n}`);
-    else {
-      const seen = doorbellAt && Date.now() - doorbellAt < 3 * 3600e3 ? ` (doorbell saw a package at ${time(doorbellAt)})` : '';
-      lines.push(`📦 ${name}: delivered${n}${seen}`);
+
+// A problem must be there on two checks in a row, so a restart stays quiet.
+const problems = data.problems || [];
+const known = state.problems || [];
+const pending = state.pendingProblems || [];
+const confirmed = problems.filter((p) => known.includes(p) || pending.includes(p));
+if (!first) for (const p of confirmed.filter((x) => !known.includes(x))) lines.push(`⚠️ Delivery tracking: ${p}`);
+state.problems = first ? problems : confirmed;
+state.pendingProblems = problems;
+
+if (data.fresh) {
+  const carriers = { usps: 'USPS', fedex: 'FedEx', ups: 'UPS' };
+  const inbound = data.packages.filter((p) => p.direction === 'inbound');
+  // "due today" may be announced again on a later day if a package slips.
+  const key = (p) => (p.status === 'today' ? `today:${today}` : p.status);
+  const fresh = inbound.filter((p) => ['today', 'delivered', 'exception'].includes(p.status) && announced[p.number] !== key(p));
+  let seen = '';
+  if (!first && doorbell && fresh.some((p) => p.status === 'delivered')) {
+    try {
+      const at = Date.parse((await ha('GET', `/api/states/${doorbell}`)).state);
+      if (Date.now() - at < 3 * 3600e3) {
+        seen = ` (doorbell saw a package at ${new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })})`;
+      }
+    } catch (error) {
+      console.log(`doorbell state unavailable: ${errText(error)}`);
     }
   }
-}
-if (mail !== null) {
-  if (state.mailDay !== today) { state.mailDay = today; state.mailCount = 0; }
-  if (mail > (state.mailCount || 0)) {
-    lines.push(`✉️ USPS Informed Delivery: ${mail} piece${mail === 1 ? '' : 's'} of mail today`);
+  const icon = { exception: '⚠️', today: '🚚', delivered: '📦' };
+  const words = { exception: 'needs attention', today: 'due today', delivered: 'delivered' };
+  for (const status of ['exception', 'today', 'delivered']) {
+    for (const p of fresh.filter((x) => x.status === status)) {
+      const name = `${carriers[p.carrier]}${p.sender ? ` from ${p.sender}` : ` …${p.number.slice(-4)}`}`;
+      const extra = [p.window, p.note].filter(Boolean).join(', ');
+      if (!first) lines.push(`${icon[status]} ${name}: ${words[status]}${extra ? `, ${extra}` : ''}${status === 'delivered' ? seen : ''}`);
+      announced[p.number] = key(p);
+    }
   }
-  state.mailCount = Math.max(state.mailCount || 0, mail);
+  // Forget packages the app no longer lists.
+  const listed = new Set(data.packages.map((p) => p.number));
+  state.announced = Object.fromEntries(Object.entries(announced).filter(([n]) => listed.has(n)));
+
+  const mail = ((data.sources || {}).usps || {}).mail_today;
+  if (mail && state.mailDay !== today) {
+    if (!first) lines.push(`✉️ USPS: ${mail} piece${mail === 1 ? '' : 's'} of mail today`);
+    state.mailDay = today;
+  }
 }
-if (!lines.length) return [{ json: { changes: 0 } }];
-await notify(room, { title: 'Deliveries', message: lines.join('\n'), click: env('HA_URL') });
+if (!lines.length) return [{ json: { baseline: first, changes: 0 } }];
+await notify(room, { title: 'Deliveries', message: lines.join('\n'), click: env('DELIVERIES_PUBLIC_URL') });
 return [{ json: { changes: lines.length } }];
