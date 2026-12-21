@@ -5,11 +5,62 @@ metadata:
   namespace: argocd
 spec:
   project: apps
-  source:
-    repoURL: git@github.com:RobertDWhite/whitehouse-rke2.git
-    targetRevision: main
-    path: apps/home/yoto
-    kustomize: {}
+  sources:
+    # The app itself, live from the public repo's main branch. Releases there
+    # bump the image tag in deploy/kubernetes, which rolls out here.
+    - repoURL: https://github.com/RobertDWhite/yoto-hub.git
+      targetRevision: main
+      path: deploy/kubernetes
+      kustomize:
+        patches:
+          - target:
+              kind: Deployment
+              name: yoto-hub
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: yoto-hub
+              spec:
+                template:
+                  spec:
+                    affinity:
+                      nodeAffinity:
+                        requiredDuringSchedulingIgnoredDuringExecution:
+                          nodeSelectorTerms:
+                            - matchExpressions:
+                                - key: kubernetes.io/hostname
+                                  operator: NotIn
+                                  values: [rke2-node-50, rke2-node-10]
+                    containers:
+                      - name: yoto-hub
+                        env:
+                          - name: APP_BASE_URL
+                            value: https://yoto.internal.white.fm
+                          - name: PUBLIC_BASE_URL
+                            value: https://yoto.white.fm
+          # Holds the Yoto sign-in and the podcast -> card mapping: never let a
+          # change in the public repo prune it.
+          - target:
+              kind: PersistentVolumeClaim
+              name: yoto-hub-data
+            patch: |
+              apiVersion: v1
+              kind: PersistentVolumeClaim
+              metadata:
+                name: yoto-hub-data
+                annotations:
+                  argocd.argoproj.io/sync-options: Prune=false
+              spec:
+                storageClassName: longhorn
+                resources:
+                  requests:
+                    storage: 25Gi
+    # Site-specific: namespace, SOPS secret, routes and network policy.
+    - repoURL: git@github.com:RobertDWhite/whitehouse-rke2.git
+      targetRevision: main
+      path: apps/home/yoto
+      kustomize: {}
   destination:
     server: https://kubernetes.default.svc
     namespace: yoto
