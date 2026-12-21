@@ -187,7 +187,15 @@ spec:
                 optional: true
             - secretRef:
                 name: hermes-api-server
+            # Sign-in for the Webapp (same credentials as the old dashboard).
+            - secretRef:
+                name: hermes-dashboard-auth
           ports:
+            # Webapp: replaces the deprecated `hermes dashboard`. Turned on by the
+            # webapp: block in /opt/data/config.yaml (enabled, host 0.0.0.0,
+            # port 9120, public_url https://hermes.internal.white.fm).
+            - name: webapp
+              containerPort: 9120
             - name: bluebubbles
               containerPort: 8645
             - name: api
@@ -219,6 +227,8 @@ spec:
               mountPath: /nas/books
             - name: nas-downloads
               mountPath: /nas/downloads
+        # Deprecated upstream and no longer routed: kept only as a quick way back
+        # (point 30-httproute.yaml at 9119) until the Webapp has proven itself.
         - name: dashboard
           image: docker.io/nousresearch/hermes-agent
           imagePullPolicy: IfNotPresent
@@ -286,6 +296,9 @@ spec:
     - name: dashboard
       port: 9119
       targetPort: 9119
+    - name: webapp
+      port: 9120
+      targetPort: 9120
     - name: api
       port: 8642
       targetPort: 8642
