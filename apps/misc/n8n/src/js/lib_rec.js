@@ -13,19 +13,26 @@ const eventsAround = async (span) => helpers.httpRequest({
   method: 'GET', url: `${env('BRAIN_SYNC_URL')}/events?start=${span.start}&end=${span.end}`, json: true, timeout: 20000,
   headers: { Authorization: `Bearer ${env('BRAIN_EVENTS_TOKEN')}` },
 });
-// Best match first. score 0..1: how much of the recording the event covers, how
+// Best match first. Score: how much of the recording the event covers, how
 // closely the two spans agree (so a long block around it loses to the meeting
-// itself), how close the starts are, and whether other people were invited.
-const rankEvents = (span, events) => {
+// itself), how close the starts are, whether other people were invited, and
+// whether the recording's title (from Plaud or the transcript) shares a word.
+const titleWords = (t) => new Set((String(t || '').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])
+  .filter((w) => !/^(\d+|the|and|for|with|about|from|call|sync|meeting|weekly|daily|team|office|hours|discussion|recording|phone|time)$/.test(w)));
+const rankEvents = (span, events, recTitle) => {
+  const words = titleWords(recTitle);
   const length = Math.max(span.end - span.start, 1);
   const best = new Map();
   for (const e of events) {
     const overlap = Math.min(span.end, e.end) - Math.max(span.start, e.start);
     if (overlap < Math.min(5 * 60e3, length / 2)) continue;
+    // Day-long blocks (offsite, travel) only count when the recording fills them.
+    if (e.end - e.start >= 4 * 3600e3 && overlap < (e.end - e.start) / 2) continue;
     const union = Math.max(span.end, e.end) - Math.min(span.start, e.start);
     const startGap = Math.abs(span.start - e.start) / 60e3;
     const score = 0.4 * (overlap / length) + 0.3 * (overlap / union)
-      + 0.2 * Math.max(0, 1 - startGap / 30) + (e.others ? 0.1 : 0);
+      + 0.2 * Math.max(0, 1 - startGap / 30) + (e.others ? 0.1 : 0)
+      + ([...titleWords(e.title)].some((w) => words.has(w)) ? 0.25 : 0);
     const key = e.title.toLowerCase();
     if (!best.has(key) || best.get(key).score < score) best.set(key, { ...e, score });
   }

@@ -48,7 +48,7 @@ for (const rec of list) {
   const span = recSpan(rec);
   const { read_at: readAt, events } = await eventsAround(span);
   if (readAt < span.end) continue; // the calendar was last read before this ended
-  const ranked = rankEvents(span, events);
+  const ranked = rankEvents(span, events, rec.title);
   if (!ranked.length || ranked.some((e) => cleanTitle(e.title) === rec.title)) {
     state.recs[rec.id] = { done: true };
     continue;
