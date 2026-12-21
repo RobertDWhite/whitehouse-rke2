@@ -168,6 +168,10 @@ immediately, so a Riffado webhook pointed at
 `http://brain-sync.brain.svc.cluster.local:8080/trigger` makes new transcripts
 show up within seconds instead of within 2 minutes.
 
+`GET /events?start=<ms>&end=<ms>` (bearer `EVENTS_TOKEN`) returns the timed
+calendar events overlapping that span from the last calendar read, with the
+same filters as the notes. n8n uses it to name recordings (`brainRecNames001`).
+
 ### Credentials and settings (`11-secret.sops.yaml`)
 
 - `FORGEJO_TOKEN`: token of the Forgejo user `brain-sync` (restricted account,
@@ -189,6 +193,8 @@ show up within seconds instead of within 2 minutes.
   "Google brain-sync (Gmail+Calendar read-only)"). Revoke it in the Google
   account under Security -> Third-party connections. Without these the Google
   sources are skipped.
+- `EVENTS_TOKEN`: bearer token for `/events` (same value as
+  `BRAIN_EVENTS_TOKEN` in `apps/misc/n8n/10-secret.sops.yaml`).
 - `GOOGLE_ACCOUNT`: the mailbox address (for Gmail links and "Me").
   Optional: `CALENDAR_DIR` (default `Calendar`), `EMAIL_DIR` (default `Email`),
   also read by brain-briefing.

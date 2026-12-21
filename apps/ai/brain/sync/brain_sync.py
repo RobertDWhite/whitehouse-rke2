@@ -15,6 +15,7 @@ import email.header
 import email.utils
 import gzip
 import hashlib
+import hmac
 import html
 import io
 import json
@@ -80,6 +81,8 @@ MIRROR_SKIP = re.compile(r"(^|/)(\.github/|\.DS_Store$)")
 CALENDAR_DIR = os.environ.get("CALENDAR_DIR", "Calendar").strip("/")
 CALENDAR_PAST_DAYS = int(os.environ.get("CALENDAR_PAST_DAYS", "90"))
 CALENDAR_FUTURE_DAYS = int(os.environ.get("CALENDAR_FUTURE_DAYS", "60"))
+# Bearer token for GET /events (n8n's recording names). Unset: the endpoint is off.
+EVENTS_TOKEN = os.environ.get("EVENTS_TOKEN", "")
 EMAIL_DIR = os.environ.get("EMAIL_DIR", "Email").strip("/")
 EMAIL_INDEX = f"{EMAIL_DIR}/.index.json"
 # Gmail threads.get calls per cycle (metadata checks plus full fetches): bounds the
@@ -1694,7 +1697,43 @@ def render_calendar(directory, selfs, cfg):
         "copy is dropped when the event it was copied from is on another calendar).\n"
     )
     log.info("calendar: %d calendars, %d events", ncal, len(events))
+    global _events
+    _events = (time.time(), events_index(events))
     return files, start
+
+
+# Timed events from the last calendar read, for GET /events: (read at, [event...]).
+_events = (0.0, [])
+
+
+def events_index(events):
+    """The fields n8n needs to match a recording to a meeting. All-day events, focus time and
+    out-of-office blocks say nothing about what was recorded, so they are left out."""
+    out = []
+    for ev in events:
+        all_day, start, end = event_times(ev)
+        title = (ev.get("summary") or "").strip()
+        if all_day or not start or not end or not title or ev.get("eventType") in ("focusTime", "outOfOffice"):
+            continue
+        people = [a for a in ev.get("attendees") or [] if not a.get("resource")]
+        me = next((a for a in people if a.get("self")), None)
+        out.append({
+            "id": ev["id"], "title": title, "start": int(start.timestamp() * 1000), "end": int(end.timestamp() * 1000),
+            "calendars": ev["_calendars"], "others": sum(1 for a in people if not a.get("self")),
+            "response": me.get("responseStatus") if me else None,
+        })
+    return sorted(out, key=lambda e: e["start"])
+
+
+def events_between(query):
+    """Events overlapping ?start=&end= (epoch ms), or None for a bad query."""
+    q = urllib.parse.parse_qs(query)
+    try:
+        lo, hi = int(q["start"][0]), int(q["end"][0])
+    except (KeyError, ValueError):
+        return None
+    read_at, events = _events
+    return {"read_at": int(read_at * 1000), "events": [e for e in events if e["start"] < hi and e["end"] > lo]}
 
 
 # ------------------------------------------------------------------- Gmail
@@ -2671,6 +2710,16 @@ class Handler(BaseHTTPRequestHandler):
                     f"brain_graph_built_timestamp_seconds {g['built']}",
                 ]
             self._send(200, "\n".join(lines) + "\n", "text/plain; version=0.0.4")
+        elif self.path.split("?")[0] == "/events" and EVENTS_TOKEN:
+            sent = (self.headers.get("Authorization") or "").encode()
+            if not hmac.compare_digest(sent, f"Bearer {EVENTS_TOKEN}".encode()):
+                self._send(401, "unauthorized\n")
+            elif not _events[0]:
+                self._send(503, "calendar not read yet\n")
+            else:
+                found = events_between(self.path.partition("?")[2])
+                self._send(400 if found is None else 200, json.dumps(found or {"error": "start and end (epoch ms)"}),
+                           "application/json")
         elif self.path.split("?")[0] == "/graph.json":
             body, gz, etag = _graph
             if not body:

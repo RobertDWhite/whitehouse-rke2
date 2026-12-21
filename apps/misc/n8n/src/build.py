@@ -324,6 +324,22 @@ dl = Workflow("homeDeliveries01", "Home: deliveries",
 dl.chain(dl.schedule("Every 10 minutes", [0, 0], "*/10 * * * *"), dl.code("Check deliveries", [260, 0], "delivery_poll"))
 dl.dump()
 
+# ---------------------------------------------------------------- recordings
+rc = Workflow("brainRecNames001", "Brain: recording names from the calendar",
+              "Every 5 minutes: new Riffado transcripts -> overlapping calendar events (from brain-sync) -> "
+              "a message in the Brain room with a page to pick the recording's name.")
+rc.chain(rc.schedule("Every 5 minutes", [0, 0], "*/5 * * * *"), rc.code("Match new recordings", [260, 0], "rec_poll"))
+rh = rc.webhook("Choose name link", [0, 300], "recording/name", method=["GET", "POST"], mode="responseNode")
+rshow = rc.code("Choose name page", [260, 200], "rec_page", each=True,
+                notes="GET shows the matching events; nothing changes until a button is pressed.")
+rset = rc.code("Rename in Riffado", [260, 400], "rec_apply", each=True)
+rresp = rc.respond("Respond", [520, 300])
+rc.link(rh, rshow, 0)
+rc.link(rh, rset, 1)
+rc.link(rshow, rresp)
+rc.link(rset, rresp)
+rc.dump()
+
 # ---------------------------------------------------------------- qbittorrent
 qb = Workflow("mediaQbitStall01", "Media: stalled torrents",
               "Every 15 minutes: NAS qBittorrent torrents stalled or errored for QBIT_STALL_HOURS -> Media room.")

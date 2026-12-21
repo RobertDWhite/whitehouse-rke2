@@ -202,6 +202,25 @@ one message. Sunday 18:00: Tautulli plays, top movies, shows and users for the
 week. qBittorrent stall checks are not built: the NAS qBittorrent API refuses
 connections from the cluster.
 
+## Brain: recording names (`brainRecNames001`)
+
+Every 5 minutes n8n lists Riffado's recordings. A newly transcribed one is
+compared with the calendar events around it (brain-sync's `/events`, every
+calendar of the household Google account; no Google login in n8n). If any
+overlap, the **Brain** room gets the best matches and a **Choose name** link:
+a page with one button per event, a field for any other name, and Keep. No
+overlap, no message. Links last 14 days.
+
+- `RECORDING_AUTO_RENAME: "true"` renames clear matches right away and posts a
+  **Change name** link instead.
+- A chosen name is put back when Riffado's automatic title replaces it after a
+  re-transcription. A rename by hand in Riffado is left alone.
+- `RIFFADO_COOKIE` is a signed Riffado session (its API keys are read-only),
+  so it has full access to the Riffado account. It is the `sessions` row with
+  `user_agent = 'n8n-recording-names'` in Riffado's database and lasts one
+  year; delete the row to revoke it. When it stops working n8n says so in the
+  Brain room. `scripts/riffado-session.py` makes a new one.
+
 ## Rooms: decisions vs. information
 
 `notify()` (src/js/lib_common.js) sends anything with a signed action link
