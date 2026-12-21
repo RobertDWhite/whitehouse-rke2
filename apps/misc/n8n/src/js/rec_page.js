@@ -19,7 +19,7 @@ try {
 }
 const span = recSpan(rec);
 try {
-  ranked = rankEvents(span, (await eventsAround(span)).events);
+  ranked = rankEvents(span, (await eventsAround(span)).events, rec.title);
 } catch (error) {
   note = `<p>Calendar unavailable: ${escHtml(errText(error))}</p>`;
 }
