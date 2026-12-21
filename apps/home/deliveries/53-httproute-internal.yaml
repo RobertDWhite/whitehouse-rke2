@@ -1,0 +1,17 @@
+# deliveries.internal.white.fm: internal (LAN/tailnet) only, no login.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: deliveries-internal
+  namespace: deliveries
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-internal-white-fm
+  hostnames:
+    - deliveries.internal.white.fm
+  rules:
+    - backendRefs:
+        - name: deliveries
+          port: 80

@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 20-deployment.yaml
+  - 30-service.yaml
+  - 53-httproute-internal.yaml
+  - 60-networkpolicy.yaml
+
+generators:
+  - ksops.yaml
+
+configMapGenerator:
+  - name: deliveries-script
+    namespace: deliveries
+    files:
+      - src/deliveries.py
+
+images:
+  - name: python
+    newTag: "3.15-slim"
