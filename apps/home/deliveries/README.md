@@ -3,7 +3,9 @@
 What USPS, FedEx and UPS say is coming to the house, at
 https://deliveries.internal.white.fm (internal only, no login).
 `GET /api/packages` returns the same data as JSON; the n8n workflow
-`homeDeliveries01` turns changes into chat messages.
+`homeDeliveries01` turns changes into chat messages. `GET /api/summary` is a
+small fixed-shape version (counts and a few short lines) for Home Assistant's
+REST sensor; its counts are null when the mailbox has not been read recently.
 
 ## Where the data comes from
 
