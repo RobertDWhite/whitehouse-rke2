@@ -1,7 +1,7 @@
 //@include lib_common
 //@include lib_ha
 // Every 10 minutes: read the deliveries app (apps/home/deliveries), which keeps
-// one record per tracking number from the carriers' own mail, and post changes
+// one record per tracking number from the carriers' own mail and Amazon, and post changes
 // to the delivery room: due today, delivered (with the doorbell's last package
 // detection), exceptions, the day's USPS mail count, and carriers that stopped
 // being readable. Quiet before 7:00.
@@ -29,11 +29,13 @@ state.problems = first ? problems : confirmed;
 state.pendingProblems = problems;
 
 if (data.fresh) {
-  const carriers = { usps: 'USPS', fedex: 'FedEx', ups: 'UPS' };
+  const carriers = { usps: 'USPS', fedex: 'FedEx', ups: 'UPS', amazon: 'Amazon' };
   const inbound = data.packages.filter((p) => p.direction === 'inbound');
   // "due today" may be announced again on a later day if a package slips.
   const key = (p) => (p.status === 'today' ? `today:${today}` : p.status);
-  const fresh = inbound.filter((p) => ['today', 'delivered', 'exception'].includes(p.status) && announced[p.number] !== key(p));
+  // Only today's deliveries: Amazon reports older ones when it first lists a package.
+  const deliveredToday = (p) => p.status !== 'delivered' || new Date(p.at).toLocaleDateString('en-CA', { timeZone: zone }) === today;
+  const fresh = inbound.filter((p) => ['today', 'delivered', 'exception'].includes(p.status) && deliveredToday(p) && announced[p.number] !== key(p));
   let seen = '';
   if (!first && doorbell && fresh.some((p) => p.status === 'delivered')) {
     try {

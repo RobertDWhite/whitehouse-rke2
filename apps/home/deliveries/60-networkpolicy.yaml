@@ -1,5 +1,5 @@
-# Ingress: the Envoy gateway, and n8n for the delivery messages. Egress: DNS
-# plus public HTTPS for the Gmail API.
+# Ingress: the Envoy gateway, and n8n for the delivery messages. Egress: DNS,
+# public HTTPS for the Gmail API, and Tally for Amazon shipments.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -56,3 +56,13 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tally
+          podSelector:
+            matchLabels:
+              app: tally
+      ports:
+        - protocol: TCP
+          port: 8080

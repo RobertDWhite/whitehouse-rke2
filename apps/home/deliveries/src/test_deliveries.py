@@ -175,3 +175,89 @@ class Summary(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def shipment(status, tracking="", carrier="", day=22, hour=9, items=("Wooden Play Kitchen, Natural - for Kids",), order="111-0000000-0000001"):
+    when = at(day, hour).astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    return {"order_id": order, "order_date": "2026-12-18", "items": list(items), "status_text": status,
+            "carrier": carrier, "tracking": tracking, "delivered": status.startswith("Delivered"),
+            "first_seen": when, "checked_at": when}
+
+
+def feed(*shipments, ok_day=22, ok_hour=9):
+    return {"connected": True, "last_ok": at(ok_day, ok_hour).isoformat(), "error": "", "shipments": list(shipments)}
+
+
+class Amazon(unittest.TestCase):
+    def setUp(self):
+        self._token, d.TALLY_TOKEN = d.TALLY_TOKEN, "tly_test"
+
+    def tearDown(self):
+        d.TALLY_TOKEN = self._token
+
+    def test_status_lines(self):
+        seen, today = dt.date(2026, 12, 22), dt.date(2026, 12, 22)  # a Tuesday
+        cases = {
+            "Arriving today by 10 PM": (d.TODAY, "2026-12-22", "by 10 PM"),
+            "Arriving tomorrow": (d.TRANSIT, "2026-12-23", ""),
+            "Arriving Saturday": (d.TRANSIT, "2026-12-26", ""),
+            "Now arriving December 28 - December 30": (d.TRANSIT, "2026-12-28", ""),
+            "Arriving January 3": (d.TRANSIT, "2027-01-03", ""),
+            "Out for delivery": (d.TODAY, "2026-12-22", ""),
+            "Delivered December 20": (d.DELIVERED, "2026-12-20", ""),
+            "Delivered Saturday": (d.DELIVERED, "2026-12-19", ""),
+            "Running late": (d.EXCEPTION, None, ""),
+            "Not yet shipped": (d.LABEL, None, ""),
+            "Arriving December 21": (d.OVERDUE, "2026-12-21", ""),
+            "Something new": (d.UNKNOWN, None, ""),
+        }
+        for line, (status, day, window) in cases.items():
+            got = d.amazon_status(line, seen, today)
+            self.assertEqual((got[0], got[1].isoformat() if got[1] else None, got[2]), (status, day, window), line)
+        self.assertIsNone(d.amazon_status("Return complete", seen, today))
+
+    def test_read_yesterday_counts_from_then(self):
+        # Read late on the 21st: "tomorrow" is the 22nd, i.e. today.
+        self.assertEqual(d.amazon_status("Arriving tomorrow", dt.date(2026, 12, 21), dt.date(2026, 12, 22))[:2],
+                         (d.TODAY, dt.date(2026, 12, 22)))
+
+    def test_carrier_package_is_labelled_amazon(self):
+        usps = digest(22, soon=[(N, "AMAZON", "Wednesday, Dec 23")])
+        snap = d.snapshot([usps], at(22, 10), "", at(22, 10),
+                          (feed(shipment("Arriving tomorrow", tracking=N, carrier="USPS")), ""))
+        self.assertEqual(len(snap["packages"]), 1)
+        p = snap["packages"][0]
+        self.assertEqual((p["carrier"], p["sender"], p["status"], p["eta"]), ("usps", "Amazon", d.TRANSIT, "2026-12-23"))
+        self.assertEqual(d.sender_name(p), "Amazon: Wooden Play Kitchen")
+        self.assertEqual(snap["problems"], [p for p in snap["problems"] if not p.startswith("Amazon")])
+
+    def test_amazon_delivered_settles_a_quiet_carrier_package(self):
+        usps = digest(21, today=[(N, "AMAZON", "")])
+        p = d.snapshot([usps], at(22, 10), "", at(22, 10),
+                       (feed(shipment("Delivered yesterday", tracking=N, carrier="USPS")), ""))["packages"][0]
+        self.assertEqual((p["status"], p["at"].date().isoformat()), (d.DELIVERED, "2026-12-21"))
+        self.assertEqual(d.summary(d.snapshot([usps], at(22, 10), "", at(22, 10),
+                         (feed(shipment("Delivered yesterday", tracking=N, carrier="USPS")), "")), at(22, 10))["delivered_today"], 0)
+
+    def test_amazon_logistics_only_here(self):
+        snap = d.snapshot([], at(22, 10), "", at(22, 10),
+                          (feed(shipment("Arriving today 2 PM - 6 PM", tracking="TBA123456789000", carrier="Amazon"),
+                                shipment("Arriving Thursday", carrier="OnTrac", tracking="D10012345678", order="111-0000000-0000002"),
+                                shipment("Return started", order="111-0000000-0000003")), ""))
+        got = {p["number"]: p for p in snap["packages"]}
+        self.assertEqual(set(got), {"TBA123456789000", "D10012345678"})
+        tba = got["TBA123456789000"]
+        self.assertEqual((tba["carrier"], tba["status"], tba["window"]), ("amazon", d.TODAY, "2 PM - 6 PM"))
+        self.assertIn("order-details?orderID=111-0000000-0000001", tba["url"])
+        self.assertIn("with OnTrac", got["D10012345678"]["note"])
+        s = d.summary(snap, at(22, 10))
+        self.assertEqual(s["today"], 1)
+        self.assertEqual(s["today_list"], ["Amazon · Amazon: Wooden Play Kitchen · 2 PM - 6 PM"])
+
+    def test_signed_out_and_unreachable_are_problems(self):
+        stale = {"connected": True, "last_ok": at(21, 9).isoformat(), "error": "Amazon signed this session out; reconnect Amazon in the app", "shipments": []}
+        snap = d.snapshot([], at(22, 10), "", at(22, 10), (stale, ""))
+        self.assertIn("Amazon: Amazon signed Tally out; sign in to Amazon again in the Tally app", snap["problems"])
+        snap = d.snapshot([], at(22, 10), "", at(22, 10), (None, "connection refused"))
+        self.assertTrue(any(p.startswith("Amazon: Tally is not answering") for p in snap["problems"]))
+        self.assertIn("Amazon", d.render(snap, at(22, 10)).decode())
