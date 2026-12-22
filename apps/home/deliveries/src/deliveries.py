@@ -456,7 +456,7 @@ def amazon_status(text, seen, today):
     if m:
         window = m[1]
     if low.startswith("deliver") and not low.startswith("delivery"):
-        return DELIVERED, day or seen, ""
+        return DELIVERED, day, ""
     if AMAZON_PROBLEM.match(line):
         return EXCEPTION, day, ""
     if low.startswith("out for delivery"):
@@ -511,6 +511,8 @@ def amazon_packages(feed, now):
         when = seen_at
         if status == DELIVERED and day and day < seen_at.date():
             when = dt.datetime.combine(day, dt.time(12), TZ)  # delivered on that day, not when read
+        elif status == DELIVERED and s.get("status_text", "").strip().casefold() == "delivered":
+            when = first  # no date given: don't claim it arrived when it was read
         number = re.sub(r"[^A-Z0-9]", "", (s.get("tracking") or "").upper())
         carrier = carrier_of(s.get("carrier"), number)
         via = "" if carrier else s.get("carrier") or ""
