@@ -42,6 +42,9 @@ TZ = ZoneInfo(os.environ.get("TZ") or "America/New_York")
 POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "300"))
 LOOKBACK_DAYS = int(os.environ.get("LOOKBACK_DAYS", "45"))
 STALE_SECONDS = max(1800, POLL_SECONDS * 4)
+# The Gmail label a filter files carrier mail under. Read together with the
+# carrier senders, so a filter that misses a message never hides it.
+GMAIL_LABEL = os.environ.get("GMAIL_LABEL", "")
 SENDERS = {"usps.com": "usps", "usps.gov": "usps", "fedex.com": "fedex", "ups.com": "ups"}
 MAIL_CARRIERS = ("usps", "fedex", "ups")
 NAMES = {"usps": "USPS", "fedex": "FedEx", "ups": "UPS", "amazon": "Amazon"}
@@ -608,6 +611,13 @@ class Tally:
 
 # ------------------------------------------------------------------ Gmail
 
+def mail_query():
+    terms = ["from:" + d for d in SENDERS]
+    if GMAIL_LABEL:
+        terms.insert(0, "label:" + re.sub(r"[\s/]+", "-", GMAIL_LABEL.strip()))
+    return f"newer_than:{LOOKBACK_DAYS}d {{{' '.join(terms)}}}"
+
+
 class Mailbox:
     def __init__(self):
         self.token, self.expires, self.cache = "", 0.0, {}
@@ -639,7 +649,7 @@ class Mailbox:
                             headers={"Authorization": f"Bearer {self.token}"})
 
     def poll(self):
-        query = f"newer_than:{LOOKBACK_DAYS}d {{{' '.join('from:' + d for d in SENDERS)}}}"
+        query = mail_query()
         ids, page = [], {}
         while True:
             data = self.get("messages", q=query, maxResults=500, **page)
@@ -716,7 +726,8 @@ details{margin-top:1.75rem}summary{cursor:pointer;font-weight:600;margin-bottom:
 
 def sender_name(p):
     if p["sender"] == "Amazon" and p["note"]:
-        return "Amazon: " + p["note"].split(" · ")[0]
+        item = p["note"].split(" · ")[0]
+        return item if p["carrier"] == "amazon" else "Amazon: " + item
     who = p["sender"].replace(" . ", ".")
     return who.title() if who.isupper() and len(who) > 4 else who
 
