@@ -28,6 +28,31 @@ spec:
         - port: 8080
           protocol: TCP
 ---
+# The deliveries app reads Amazon shipments (GET /api/v1/amazon/shipments,
+# deliveries:read token).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-deliveries
+  namespace: tally
+spec:
+  podSelector:
+    matchLabels:
+      app: tally
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: deliveries
+          podSelector:
+            matchLabels:
+              app: deliveries
+      ports:
+        - port: 8080
+          protocol: TCP
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

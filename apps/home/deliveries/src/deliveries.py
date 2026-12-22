@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""deliveries: what USPS, FedEx and UPS say is coming to the house.
+"""deliveries: what USPS, FedEx, UPS and Amazon say is coming to the house.
 
 Reads the carriers' own notification mail from Gmail (read-only OAuth), because
 that is the only place all three publish a recipient's inbound packages. All
 state is rebuilt from the mailbox, so there is no database to lose.
+
+Amazon comes from Tally, which keeps a signed-in Amazon session and reads each
+order's Track package page: status line, carrier and tracking number. A package
+whose tracking number a carrier also reported is one package, labelled Amazon;
+Amazon's own drivers (TBA numbers) appear only here.
 
 Rules that keep it honest:
 - One record per tracking number, never a count of today's emails.
@@ -38,12 +43,17 @@ POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "300"))
 LOOKBACK_DAYS = int(os.environ.get("LOOKBACK_DAYS", "45"))
 STALE_SECONDS = max(1800, POLL_SECONDS * 4)
 SENDERS = {"usps.com": "usps", "usps.gov": "usps", "fedex.com": "fedex", "ups.com": "ups"}
-NAMES = {"usps": "USPS", "fedex": "FedEx", "ups": "UPS"}
+MAIL_CARRIERS = ("usps", "fedex", "ups")
+NAMES = {"usps": "USPS", "fedex": "FedEx", "ups": "UPS", "amazon": "Amazon"}
 TRACK_URL = {
     "usps": "https://tools.usps.com/go/TrackConfirmAction?tLabels={}",
     "fedex": "https://www.fedex.com/fedextrack/?trknbr={}",
     "ups": "https://www.ups.com/track?tracknum={}",
+    "amazon": "https://www.amazon.com/gp/your-account/order-details?orderID={}",
 }
+TALLY_URL = os.environ.get("TALLY_URL", "http://tally.tally.svc.cluster.local:8080").rstrip("/")
+TALLY_TOKEN = os.environ.get("TALLY_TOKEN", "")
+AMAZON_STALE = dt.timedelta(hours=2)
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 # Event statuses, as stated by a carrier in one email.
@@ -369,7 +379,7 @@ def packages_from(parsed, now):
 def sources_from(parsed, now):
     """Per carrier: when it last said something, and what is wrong with it."""
     out = {}
-    for c in NAMES:
+    for c in MAIL_CARRIERS:
         mine = [m for m in parsed if m["carrier"] == c and (m.get("digest") or m.get("event") or m.get("problem"))]
         last = max((m["at"] for m in mine), default=None)
         src = {"last": last, "ok": True, "message": "", "mail_today": None}
@@ -395,6 +405,203 @@ def sources_from(parsed, now):
             src.update(ok=False, message=f"{len(bad)} recent delivery email(s) could not be read")
         out[c] = src
     return out
+
+
+# ------------------------------------------------------------------ Amazon (via Tally)
+
+MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+AMAZON_GONE = re.compile(r"(?i)^(return|returned|returning|refund|cancel|order cancel)")
+AMAZON_PROBLEM = re.compile(r"(?i)^(running late|delayed|delivery attempted|undeliverable|package (was )?(lost|damaged)|"
+                            r"we're sorry|unable to deliver|package may be lost)")
+AMAZON_LABEL = re.compile(r"(?i)^(not yet shipped|preparing for shipment|ordered)")
+
+
+def amazon_day(text, seen):
+    """First day named in an Amazon status line, read on date `seen`."""
+    low = text.casefold()
+    if re.search(r"\btoday\b", low):
+        return seen
+    if re.search(r"\btomorrow\b", low):
+        return seen + dt.timedelta(days=1)
+    if re.search(r"\byesterday\b", low):
+        return seen - dt.timedelta(days=1)
+    m = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2})\b", low)
+    if m:
+        for year in (seen.year, seen.year + 1, seen.year - 1):
+            try:
+                day = dt.date(year, MONTHS[m[1]], int(m[2]))
+            except ValueError:
+                return None
+            if abs((day - seen).days) < 200:
+                return day
+        return None
+    for i, name in enumerate(WEEKDAYS):
+        if re.search(rf"\b{name}\b", low):
+            ahead = (i - seen.weekday()) % 7
+            # "Delivered Saturday" is in the past, "Arriving Saturday" ahead.
+            return seen - dt.timedelta(days=(seen.weekday() - i) % 7) if low.startswith("deliver") else seen + dt.timedelta(days=ahead)
+    return None
+
+
+def amazon_status(text, seen, today):
+    """Amazon's status line -> (status, eta or delivery date, window); None when not coming."""
+    line = " ".join(text.split())
+    low = line.casefold()
+    if AMAZON_GONE.match(line):
+        return None
+    day = amazon_day(line, seen)
+    window = ""
+    m = re.search(r"(?i)\b(by \d{1,2}(?::\d\d)? ?[ap]\.?m\.?|\d{1,2}(?::\d\d)? ?[ap]\.?m\.? ?[-–] ?\d{1,2}(?::\d\d)? ?[ap]\.?m\.?)", line)
+    if m:
+        window = m[1]
+    if low.startswith("deliver") and not low.startswith("delivery"):
+        return DELIVERED, day or seen, ""
+    if AMAZON_PROBLEM.match(line):
+        return EXCEPTION, day, ""
+    if low.startswith("out for delivery"):
+        status, day = TODAY, (day or seen)
+    elif AMAZON_LABEL.match(line):
+        return LABEL, day, ""
+    elif low.startswith(("arriving", "now arriving", "now expected", "expected", "shipped", "on the way", "in transit")):
+        status = TRANSIT
+    else:
+        return UNKNOWN, day, ""
+    if day == today and status == TRANSIT:
+        status = TODAY
+    if status in (TRANSIT, TODAY) and day and day < today:
+        status = OVERDUE
+    return status, day, window
+
+
+def carrier_of(text, number):
+    """Our carrier code for Amazon's carrier name and tracking number."""
+    name, n = (text or "").casefold(), number.upper()
+    if n.startswith("1Z") or "ups" in name.split():
+        return "ups"
+    if "usps" in name or "postal" in name:
+        return "usps"
+    if "fedex" in name:
+        return "fedex"
+    if n.startswith("TBA") or "amazon" in name or not n:
+        return "amazon"
+    return None  # another carrier (OnTrac, LaserShip, ...): shown under Amazon
+
+
+def short_title(title):
+    t = " ".join(title.split())
+    for sep in (" - ", " – ", " | ", ", ", " (", " ["):
+        i = t.find(sep)
+        if i >= 18:
+            t = t[:i]
+    return t if len(t) <= 48 else t[:47].rstrip() + "…"
+
+
+def amazon_packages(feed, now):
+    """Tally's shipment list -> package records, one per tracking number."""
+    today = now.date()
+    out = {}
+    for s in feed.get("shipments") or []:
+        seen_at = dt.datetime.fromisoformat(s["checked_at"].replace("Z", "+00:00")).astimezone(TZ)
+        first = dt.datetime.fromisoformat(s["first_seen"].replace("Z", "+00:00")).astimezone(TZ)
+        got = amazon_status(s.get("status_text") or "", seen_at.date(), today)
+        if got is None:
+            continue
+        status, day, window = got
+        when = seen_at
+        if status == DELIVERED and day and day < seen_at.date():
+            when = dt.datetime.combine(day, dt.time(12), TZ)  # delivered on that day, not when read
+        number = re.sub(r"[^A-Z0-9]", "", (s.get("tracking") or "").upper())
+        carrier = carrier_of(s.get("carrier"), number)
+        via = "" if carrier else s.get("carrier") or ""
+        carrier = carrier or "amazon"
+        items = [short_title(t) for t in s.get("items") or [] if t]
+        p = event(carrier, number or s["order_id"], status, when,
+                  eta=day.isoformat() if day else None, window=window, sender="Amazon",
+                  note=(", ".join(items[:2]) + (f" +{len(items) - 2}" if len(items) > 2 else "")) or "",
+                  direction="inbound", first_seen=first, source="amazon", order=s["order_id"],
+                  amazon_text=s.get("status_text") or "")
+        if via:
+            p["note"] = (p["note"] + " · " if p["note"] else "") + f"with {via}"
+        p["url"] = TRACK_URL["amazon"].format(s["order_id"]) if carrier == "amazon" or not number \
+            else TRACK_URL[carrier].format(number)
+        key = (p["carrier"], p["number"])
+        if key in out and out[key]["at"] >= p["at"]:
+            continue
+        out[key] = p
+    return list(out.values())
+
+
+def same_number(a, b):
+    if a == b:
+        return True
+    # USPS numbers are sometimes quoted with a routing prefix (420 + ZIP).
+    short, long_ = sorted((a, b), key=len)
+    return len(short) >= 20 and long_.endswith(short)
+
+
+RANK = {DELIVERED: 6, EXCEPTION: 5, TODAY: 4, OVERDUE: 3, TRANSIT: 2, LABEL: 1, LIKELY: 1, UNKNOWN: 0}
+
+
+def merge_amazon(packages, amazon, now):
+    """Label carrier packages Amazon also lists; add the ones only Amazon knows."""
+    extra = []
+    for a in amazon:
+        match = next((p for p in packages if p["carrier"] != "amazon" and p.get("source") != "amazon"
+                      and same_number(p["number"], a["number"])), None)
+        if not match:
+            extra.append(a)
+            continue
+        match["sender"] = "Amazon"
+        match["note"] = a["note"] or match["note"]
+        match["order"] = a["order"]
+        # The carrier's own word wins, unless Amazon knows something newer and
+        # more definite (delivered, a problem, a date the carrier didn't give).
+        carrier_settled = match["status"] in (DELIVERED, EXCEPTION, TODAY) and match["at"] >= a["at"]
+        if a["status"] == DELIVERED and match["status"] != DELIVERED:
+            match.update(status=DELIVERED, at=a["at"], eta=a["eta"] or match["eta"], window="")
+        elif not carrier_settled and RANK[a["status"]] > RANK.get(match["status"], 0) and a["status"] != UNKNOWN:
+            match.update(status=a["status"], eta=a["eta"] or match["eta"], window=a["window"] or match["window"])
+        elif not match["eta"] and a["eta"]:
+            match["eta"] = a["eta"]
+    return sorted(packages + extra, key=lambda p: (p["eta"] or "9999", p["carrier"], p["number"]))
+
+
+def amazon_source(feed, error, now):
+    last = feed.get("last_ok") if feed else None
+    last = dt.datetime.fromisoformat(last.replace("Z", "+00:00")).astimezone(TZ) if last else None
+    src = {"last": last, "ok": True, "message": "", "mail_today": None}
+    if not TALLY_TOKEN:
+        src.update(ok=False, message="not set up (no Tally token)")
+    elif error:
+        src.update(ok=False, message=f"Tally is not answering: {error}")
+    elif not feed.get("connected"):
+        src.update(ok=False, message="Amazon is not connected in Tally; sign in to Amazon in the Tally app")
+    elif feed.get("error") and (last is None or now - last > AMAZON_STALE):
+        msg = feed["error"]
+        if "signed" in msg.casefold() and "out" in msg.casefold():
+            msg = "Amazon signed Tally out; sign in to Amazon again in the Tally app"
+        src.update(ok=False, message=msg)
+    elif last is None or now - last > AMAZON_STALE:
+        src.update(ok=False, message="Amazon orders have not been read " + (f"since {last:%a %-I:%M %p}" if last else "yet"))
+    return src
+
+
+class Tally:
+    """Amazon shipments from Tally; keeps the last good answer."""
+    def __init__(self):
+        self.feed, self.error = None, ""
+
+    def poll(self):
+        if not TALLY_TOKEN:
+            return
+        try:
+            req = urllib.request.Request(f"{TALLY_URL}/api/v1/amazon/shipments",
+                                         headers={"Authorization": f"Bearer {TALLY_TOKEN}"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                self.feed, self.error = json.load(r), ""
+        except Exception as e:  # keep the last good list; report the failure
+            self.error = str(e)[:160]
 
 
 # ------------------------------------------------------------------ Gmail
@@ -461,9 +668,15 @@ class Mailbox:
 
 # ------------------------------------------------------------------ output
 
-def snapshot(parsed, updated, error, now):
+def snapshot(parsed, updated, error, now, amazon=None):
     packages = packages_from(parsed, now) if parsed is not None else []
     sources = sources_from(parsed, now) if parsed is not None else {}
+    if amazon is not None:
+        feed, amazon_error = amazon
+        if feed is not None or amazon_error or not TALLY_TOKEN:
+            sources["amazon"] = amazon_source(feed or {}, amazon_error, now)
+        if feed and parsed is not None:
+            packages = merge_amazon(packages, amazon_packages(feed, now), now)
     fresh = updated is not None and (now - updated).total_seconds() < STALE_SECONDS
     problems = [f"{NAMES[c]}: {s['message']}" for c, s in sources.items() if not s["ok"]]
     if not fresh:
@@ -500,6 +713,8 @@ details{margin-top:1.75rem}summary{cursor:pointer;font-weight:600;margin-bottom:
 
 
 def sender_name(p):
+    if p["sender"] == "Amazon" and p["note"]:
+        return "Amazon: " + p["note"].split(" · ")[0]
     who = p["sender"].replace(" . ", ".")
     return who.title() if who.isupper() and len(who) > 4 else who
 
@@ -614,15 +829,17 @@ def render(snap, now):
 
 class State:
     parsed, updated, error = None, None, "starting"
+    tally = Tally()
 
 
 def poll_forever():
     box = Mailbox()
     while True:
+        State.tally.poll()
         try:
             parsed = box.poll()
             State.parsed, State.updated, State.error = parsed, dt.datetime.now(TZ), ""
-            snap = snapshot(parsed, State.updated, "", State.updated)
+            snap = snapshot(parsed, State.updated, "", State.updated, (State.tally.feed, State.tally.error))
             counts = collections.Counter(p["status"] for p in snap["packages"] if p["direction"] == "inbound")
             log(f"{len(parsed)} messages, inbound {dict(counts)}, problems {snap['problems']}")
         except Exception as e:
@@ -637,7 +854,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/healthz":
             return self.reply(200, b"ok", "text/plain")
-        snap = snapshot(State.parsed, State.updated, State.error, now)
+        snap = snapshot(State.parsed, State.updated, State.error, now, (State.tally.feed, State.tally.error))
         if path == "/api/packages":
             return self.reply(200, to_json(snap), "application/json")
         if path == "/api/summary":
