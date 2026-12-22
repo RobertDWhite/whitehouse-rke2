@@ -125,9 +125,16 @@ spec:
             #   model.provider=custom, model.default=qwen3.8-flash-next,
             #   model.base_url=http://qwen-flash.qwen-flash.svc.cluster.local:8000/v1,
             #   model.context_length=262144
-            # with fallbacks Grok -> Claude -> Codex. It previously used
-            # Qwen3-4B-OBLITERATED on node-10's Ollama (retired); the old config is
-            # /opt/data/config.yaml.bak-20261014-ollama.
+            # It previously used Qwen3-4B-OBLITERATED on node-10's Ollama (retired);
+            # the old config is /opt/data/config.yaml.bak-20261014-ollama.
+            #
+            # Local-only since 2026-12-22 (see 41-egress-lockdown.yaml): no cloud
+            # fallback_providers, auxiliary tasks on provider "main", nous.guest
+            # false, tools.connectors.enabled false, model_catalog off, plugin
+            # update checks off, Telegram off, TTS on the local Kokoro server, and
+            # no Nous credential in auth.json. The kubernetes and unifi-network MCP
+            # servers run offline from the npx/uv caches on the PVC. The previous
+            # config is /opt/data/config.yaml.bak-20261222-032746-pre-lockdown.
             - name: MATRIX_HOMESERVER
               value: https://matrix.white.fm
             - name: MATRIX_USER_ID
