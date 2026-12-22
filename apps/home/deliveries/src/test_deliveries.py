@@ -156,5 +156,22 @@ class Honesty(unittest.TestCase):
         self.assertNotIn(b"<script", d.render(d.snapshot([m], at(21), "", at(21)), at(21)))
 
 
+class Summary(unittest.TestCase):
+    def test_counts_and_lines(self):
+        parsed = [digest(21, today=[(N, "TOY SHOP", "")], soon=[("9400100000000000000002", "Book . Store", "Tuesday, Dec 22")]),
+                  fedex("Your shipment was delivered", 21, "<p>Delivered Date</p><p>Mon 12/21/2026 10:01 AM</p>",
+                        number="100000000002")]
+        s = d.summary(d.snapshot(parsed, at(21), "", at(21)), at(21))
+        self.assertEqual((s["today"], s["coming"], s["delivered_today"], s["mail_today"]), (1, 1, 1, 3))
+        self.assertEqual(s["today_list"], ["USPS · Toy Shop"])
+        self.assertEqual(s["coming_list"], ["USPS · Book.Store · Tomorrow"])
+
+    def test_stale_mailbox_gives_no_counts(self):
+        s = d.summary(d.snapshot([digest(21, today=[(N, "Toy Shop", "")])], at(21, 8), "boom", at(21, 12)), at(21, 12))
+        self.assertIsNone(s["today"])
+        self.assertEqual(s["today_list"], [])
+        self.assertTrue(s["problems"])
+
+
 if __name__ == "__main__":
     unittest.main()

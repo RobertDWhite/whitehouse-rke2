@@ -499,6 +499,49 @@ details{margin-top:1.75rem}summary{cursor:pointer;font-weight:600;margin-bottom:
 """
 
 
+def sender_name(p):
+    who = p["sender"].replace(" . ", ".")
+    return who.title() if who.isupper() and len(who) > 4 else who
+
+
+def summary(snap, now):
+    """Small fixed-shape view for Home Assistant: counts plus a few short lines.
+
+    Counts are null when the mailbox has not been read recently, so a dashboard
+    shows "unknown" instead of a reassuring zero."""
+    today = now.date().isoformat()
+    inbound = [p for p in snap["packages"] if p["direction"] == "inbound"]
+
+    def of(*statuses):
+        return [p for p in inbound if p["status"] in statuses]
+
+    def line(p, when=True):
+        parts = [NAMES[p["carrier"]], sender_name(p) or "sender not given"]
+        if when:
+            parts.append(day_name(p["eta"], now) or "no date yet")
+        elif p["window"]:
+            parts.append(p["window"])
+        return " · ".join(parts)
+
+    fresh = snap["fresh"]
+    due = of(TODAY)
+    coming = of(TRANSIT)
+    delivered = [p for p in of(DELIVERED) if p["at"].date().isoformat() == today]
+    counts = {
+        "today": len(due), "coming": len(coming), "overdue": len(of(OVERDUE)),
+        "attention": len(of(EXCEPTION)), "label": len(of(LABEL)), "delivered_today": len(delivered),
+        "mail_today": (snap["sources"].get("usps") or {}).get("mail_today"),
+    }
+    if not fresh:
+        counts = dict.fromkeys(counts)
+    return {
+        "updated": snap["updated"], "fresh": fresh, "problems": snap["problems"], **counts,
+        "today_list": [line(p, when=False) for p in due][:10] if fresh else [],
+        "coming_list": [line(p) for p in coming if p["eta"]][:10] if fresh else [],
+        "attention_list": [line(p) for p in of(EXCEPTION, OVERDUE)][:10] if fresh else [],
+    }
+
+
 def render(snap, now):
     esc = html.escape
     inbound = [p for p in snap["packages"] if p["direction"] == "inbound"]
@@ -508,10 +551,7 @@ def render(snap, now):
         return [p for p in inbound if p["status"] in statuses]
 
     def item(p):
-        who = p["sender"] or "Sender not given"
-        who = who.replace(" . ", ".")
-        if who.isupper() and len(who) > 4:
-            who = who.title()
+        who = sender_name(p) or "Sender not given"
         day = day_name(p["eta"], now)
         top, sub = {
             TODAY: ("Today", p["window"]),
@@ -600,6 +640,8 @@ class Handler(BaseHTTPRequestHandler):
         snap = snapshot(State.parsed, State.updated, State.error, now)
         if path == "/api/packages":
             return self.reply(200, to_json(snap), "application/json")
+        if path == "/api/summary":
+            return self.reply(200, to_json(summary(snap, now)), "application/json")
         if path == "/":
             return self.reply(200, render(snap, now), "text/html; charset=utf-8")
         self.reply(404, b"not found", "text/plain")
