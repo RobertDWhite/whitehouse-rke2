@@ -10,7 +10,11 @@ REST sensor; its counts are null when the mailbox has not been read recently.
 ## Where the data comes from
 
 The carriers' own notification mail, read from Gmail every 5 minutes with a
-read-only token. None of the carriers' tracking APIs is used: they answer
+read-only token. A Gmail filter files carrier mail (from ups.com,
+usps.com, fedex.com or amazon.com) under the `Deliveries` label and skips the
+inbox; the app reads that label together with the carrier senders
+(`GMAIL_LABEL`), so mail the filter misses is still read. The filter itself is
+set in Gmail's settings: the app's token is read-only and cannot change it. None of the carriers' tracking APIs is used: they answer
 questions about a number you already have, and since April 2026 USPS limits its
 API to shippers and paid providers. The mail is what tells a recipient that a
 package exists.
