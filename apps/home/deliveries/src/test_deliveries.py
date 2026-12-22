@@ -261,3 +261,11 @@ class Amazon(unittest.TestCase):
         snap = d.snapshot([], at(22, 10), "", at(22, 10), (None, "connection refused"))
         self.assertTrue(any(p.startswith("Amazon: Tally is not answering") for p in snap["problems"]))
         self.assertIn("Amazon", d.render(snap, at(22, 10)).decode())
+
+    def test_undated_delivered_is_not_today(self):
+        old = shipment("Delivered", tracking="TBA123456789000")
+        old["first_seen"] = at(18).astimezone(dt.timezone.utc).isoformat()
+        snap = d.snapshot([], at(22, 10), "", at(22, 10), (feed(old), ""))
+        p = snap["packages"][0]
+        self.assertEqual((p["status"], p["at"].date().isoformat()), (d.DELIVERED, "2026-12-18"))
+        self.assertEqual(d.summary(snap, at(22, 10))["delivered_today"], 0)
