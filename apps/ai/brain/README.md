@@ -240,7 +240,13 @@ Secret `13-mcp-secret.sops.yaml` (`brain-mcp`):
   Settings -> Applications) or mint a new one with
   `forgejo admin user generate-access-token --username brain-sync --token-name
   brain-mcp --scopes read:repository --raw`.
-- `MCP_TOKEN`: bearer token clients send.
+- `MCP_TOKEN`: bearer token for every client except ZeroClaw (local mcpproxy:
+  Claude, Codex, OpenCode). It gets a restricted view: no notes under
+  `RESTRICTED_HIDE` (default `Messages`, the iMessage threads), and no lines that
+  link into them, in search, read_note, get_entity, list_recent and list_dir.
+- `MCP_FULL_TOKEN`: the full view, held only by ZeroClaw's mcp-gateway
+  (`apps/ai/mcp-gateway`, `auth-brain`). Since 2026-12-23 iMessage content is for
+  ZeroClaw only. Graphiti ingest also skips `Messages/*` (`EXCLUDE_GLOBS`).
 
 Register with Claude Code:
 
