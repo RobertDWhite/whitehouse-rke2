@@ -95,16 +95,17 @@ what ZeroClaw sees:
 - Replies go only to a chat he triggered in the last 30 minutes. The bridge
   drops the echo of its own sends.
 
-Flow: BlueBubbles -> `http://10.99.5.130:8080/bluebubbles?token=...` (LAN
-LoadBalancer, Linkerd `Server` `imessage-bridge-lan` unauthenticated, NetworkPolicy
-admits only 10.100.0.70) -> HMAC-signed POST to ZeroClaw's webhook channel
-`webhook.imessage` on :8091 as sender `robert` (peer group `owner-imessage`) ->
-ZeroClaw POSTs replies to the bridge's `/send` (Bearer token) -> BlueBubbles
-`/api/v1/message/text` (AppleScript). The bridge re-registers its BlueBubbles
-webhook every 10 minutes. Secrets (BlueBubbles password, the three tokens and
-Robert's iMessage addresses) are in `imessage-bridge/secret.sops.yaml`; the send
-token and HMAC secret are also in ZeroClaw's `[channels.webhook.imessage]`.
-Text only: attachments arrive as a note.
+Flow: BlueBubbles refuses webhooks to LAN addresses (it resolves the host and
+blocks private IPs), so the bridge polls `/api/v1/message/query` every 3 s, from
+"now" on, and posts each allowed message HMAC-signed to ZeroClaw's webhook
+channel `webhook.imessage` on :8091 as sender `robert` (peer group
+`owner-imessage`). ZeroClaw POSTs replies to the bridge's `/send` (Bearer token,
+ClusterIP only), which sends them with BlueBubbles `/api/v1/message/text`
+(AppleScript). Secrets (BlueBubbles password, tokens, Robert's iMessage
+addresses) are in `imessage-bridge/secret.sops.yaml`; the send token and HMAC
+secret are also in ZeroClaw's `[channels.webhook.imessage]`. The peer group
+was added to the live config by hand (`zeroclaw config set` cannot create a new
+map entry). Text only: attachments arrive as a note.
 
 ## Dashboard
 
