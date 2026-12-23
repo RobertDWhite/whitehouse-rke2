@@ -1,5 +1,7 @@
-# Second layer behind 50-networkpolicy.yaml: Linkerd denies every connection
-# from this namespace to an address outside the cluster networks. No exceptions.
+# Linkerd denies every connection from this namespace to an address outside the
+# cluster networks, except the one TLSRoute below: the T3 Code relay, for the
+# t3-code upstream (matched by TLS SNI). Same pattern as apps/misc/hermes.
+# Everything else that leaves the house is refused.
 apiVersion: policy.linkerd.io/v1alpha1
 kind: EgressNetwork
 metadata:
@@ -7,3 +9,24 @@ metadata:
   namespace: mcp-gateway
 spec:
   trafficPolicy: Deny
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TLSRoute
+metadata:
+  name: t3-code-relay
+  namespace: mcp-gateway
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: EgressNetwork
+      name: internet
+      namespace: mcp-gateway
+      port: 443
+  hostnames:
+    - prod-a73dc52de46b7740.t3coderelay.com
+  rules:
+    - backendRefs:
+        - group: policy.linkerd.io
+          kind: EgressNetwork
+          name: internet
+          port: 443
