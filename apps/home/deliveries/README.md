@@ -21,7 +21,7 @@ package exists.
 
 | Carrier | Needs | Gives |
 | --- | --- | --- |
-| USPS | Informed Delivery daily digest | every inbound number, once a day: due today, due in 1-2 days, label created. No delivery confirmation unless the per-package email alerts are on. |
+| USPS | Informed Delivery daily digest | every inbound number, once a day: due today, due in 1-2 days, label created. Informed Delivery's package tracking notifications (email, on since 2026-12-23) add changes during the day: new dates and, once delivered, the time. usps.com refuses scripts, so mail is the only source. |
 | FedEx | Delivery Manager email notifications | sender, date, time window, out for delivery, delivered |
 | UPS | My Choice email alerts to (or forwarded to) the same mailbox | the same as FedEx. Written without real samples: check it against the first real emails. |
 

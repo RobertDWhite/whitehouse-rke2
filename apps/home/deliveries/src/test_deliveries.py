@@ -4,6 +4,7 @@ import datetime as dt
 import unittest
 
 import deliveries as d
+import porch
 
 SECTION_NAMES = {"today": "Expected Today", "soon": "Expected 1-2 Days",
                  "awaiting": "Awaiting From Sender", "outbound": "Outbound"}
@@ -92,6 +93,27 @@ class Usps(unittest.TestCase):
                                         f"USPS® Item Delivered, Front Door/Porch {N}", "", at(18, 14)))
         p = one([digest(18, today=[(N, "SHOP", "")]), alert], at(18, 15))
         self.assertEqual((p["status"], p["sender"]), (d.DELIVERED, "SHOP"))
+
+    def test_tracking_notifications(self):
+        def mail(subject, body="", day=23, hour=2):
+            return d.parse_message(message("USPS Tracking <auto-reply@tracking.usps.com>", f"USPS\u00ae {subject} {N}", body, at(day, hour)))
+
+        due = mail("Expected Delivery by Monday, December 28, 2026 arriving by 9:00pm")
+        p = one([digest(22, today=[]), due], at(23))
+        self.assertEqual((p["status"], p["eta"], p["window"], p["note"]), (d.TRANSIT, "2026-12-28", "by 9:00pm", ""))
+        self.assertEqual(one([due], at(28))["status"], d.TODAY)
+        p = one([mail("Expected Delivery on Tuesday, December 29, 2026 between 1:15pm and 5:15pm")], at(23))
+        self.assertEqual((p["eta"], p["window"]), ("2026-12-29", "1:15pm\u20135:15pm"))
+        body = "<p>Hello, Your item was delivered at the front door or porch at 4:49 pm on December 22, 2026 in TOWN, OH 00000.</p>"
+        p = one([mail("Item Delivered, Front Door/Porch", body)], at(23))
+        self.assertEqual((p["status"], p["eta"], p["window"], p["note"]), (d.DELIVERED, "2026-12-22", "4:49pm", "Front Door/Porch"))
+        self.assertEqual(porch.stated_time(p), at(22, 16).replace(minute=49).timestamp())
+        p = one([mail("Item Delivered, In/At Mailbox", "<p>was delivered on December 22, 2026 at 9:05 am</p>")], at(23))
+        self.assertEqual((p["eta"], p["window"]), ("2026-12-22", "9:05am"))
+        p = one([mail("Item Delivered, In/At Mailbox")], at(23))  # no time given
+        self.assertEqual((p["eta"], p["window"]), ("2026-12-23", ""))
+        p = one([mail("Available for Pickup")], at(23))
+        self.assertEqual((p["status"], p["note"]), (d.EXCEPTION, "Available for Pickup"))
 
 
 class Fedex(unittest.TestCase):
