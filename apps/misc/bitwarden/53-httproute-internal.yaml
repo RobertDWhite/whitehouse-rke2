@@ -1,0 +1,17 @@
+# vault.internal.white.fm: LAN and tailnet only. There is no public route.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: bitwarden-internal
+  namespace: bitwarden
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-vault-internal
+  hostnames:
+    - vault.internal.white.fm
+  rules:
+    - backendRefs:
+        - name: bitwarden
+          port: 80

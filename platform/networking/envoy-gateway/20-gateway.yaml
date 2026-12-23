@@ -252,6 +252,25 @@ spec:
         namespaces:
           from: All
 
+    # vault.internal.white.fm: Bitwarden (apps/misc/bitwarden). Its own
+    # certificate, kept in the bitwarden namespace (ReferenceGrant there) so the
+    # NAS standby can serve the same name.
+    - name: https-vault-internal
+      protocol: HTTPS
+      port: 443
+      hostname: "vault.internal.white.fm"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: vault-tls
+            namespace: bitwarden
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: bitwarden
+
     # argo.internal.white.fm (argocd only has an internal hostname on the
     # main Gateway; argo.white.fm is served by argocd's own ingress)
     - name: https-argocd-internal

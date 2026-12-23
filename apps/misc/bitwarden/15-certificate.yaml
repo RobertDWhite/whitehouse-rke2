@@ -1,0 +1,30 @@
+# vault.internal.white.fm: its own certificate (not the wildcard). The gateway
+# reads it through the ReferenceGrant below, and the nas-sync sidecar copies it
+# to the NAS so the standby can serve the same name with a valid certificate.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: vault-tls
+  namespace: bitwarden
+spec:
+  secretName: vault-tls
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-dns
+  dnsNames:
+    - vault.internal.white.fm
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: gateway-reads-vault-tls
+  namespace: bitwarden
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      namespace: envoy-gateway-system
+  to:
+    - group: ""
+      kind: Secret
+      name: vault-tls

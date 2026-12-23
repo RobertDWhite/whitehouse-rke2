@@ -1,0 +1,200 @@
+# Bitwarden Lite (the official single-container server) on SQLite. The gateway
+# terminates TLS for vault.internal.white.fm (hybrid X25519MLKEM768) and the
+# mesh carries it to the pod over mTLS. Vault contents are end-to-end encrypted
+# by the clients; the server only stores ciphertext.
+#
+# Backups: Lite's own loop writes an archive every hour (SQLite .backup plus
+# /etc/bitwarden, including the key ring) to the NAS, where the standby in
+# standby/ can restore it. See README.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bitwarden
+  namespace: bitwarden
+  labels:
+    app: bitwarden
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # ReadWriteOnce volume, and SQLite allows one writer
+  selector:
+    matchLabels:
+      app: bitwarden
+  template:
+    metadata:
+      labels:
+        app: bitwarden
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Lite refuses to start rootless if anything under /etc/bitwarden or
+        # /var/log/bitwarden is owned by another user (fsGroup sets only the
+        # group). Fix ownership once, as root, with only CAP_CHOWN.
+        - name: own
+          image: busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
+          command: [sh, -c, 'chown -R 999:999 /etc/bitwarden /var/log/bitwarden']
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, DAC_READ_SEARCH]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /etc/bitwarden
+              subPath: config
+            - name: logs
+              mountPath: /var/log/bitwarden
+      containers:
+        - name: bitwarden
+          image: ghcr.io/bitwarden/lite:2026.11.3
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: BW_DOMAIN
+              value: vault.internal.white.fm
+            - name: BW_DB_PROVIDER
+              value: sqlite
+            - name: BW_DB_FILE
+              value: /etc/bitwarden/vault.db
+            - name: BW_PORT_HTTP
+              value: "8080"
+            - name: BW_ENABLE_SSL
+              value: "false"
+            # Lite's defaults, written out: no SSO/SCIM/events (enterprise only).
+            - name: BW_ENABLE_ADMIN
+              value: "true"
+            - name: BW_ENABLE_ICONS
+              value: "true"
+            - name: BW_ENABLE_EVENTS
+              value: "false"
+            - name: BW_ENABLE_SCIM
+              value: "false"
+            - name: BW_ENABLE_SSO
+              value: "false"
+            # Open only while the household accounts are created; README.md
+            # says when to close it.
+            - name: globalSettings__disableUserRegistration
+              value: "false"
+            - name: globalSettings__mail__replyToEmail
+              value: bitwarden@whitematter.tech
+            - name: globalSettings__mail__smtp__host
+              value: postfix.postfix.svc.cluster.local
+            - name: globalSettings__mail__smtp__port
+              value: "25"
+            - name: globalSettings__mail__smtp__ssl
+              value: "false"
+            - name: BACKUP_DB
+              value: "1"
+            - name: BACKUP_INTERVAL
+              value: next hour
+            - name: BACKUP_INTERVAL_FORMAT
+              value: "%Y-%m-%d %H:05:00"
+            - name: BACKUP_TIMEZONE
+              value: America/New_York
+            - name: BACKUP_RETENTION_DAYS
+              value: "14"
+            - name: BACKUP_ON_START
+              value: "1"
+            - name: BACKUP_LITE_TAG
+              value: "2026.11.3"
+          envFrom:
+            - secretRef:
+                name: bitwarden-env
+          volumeMounts:
+            - name: data
+              mountPath: /etc/bitwarden
+              subPath: config
+            - name: logs
+              mountPath: /var/log/bitwarden
+            - name: tmp
+              mountPath: /tmp
+            - name: nas
+              mountPath: /backups
+              subPath: bitwarden/backups
+          startupProbe: # first start migrates the database
+            httpGet: {path: /alive, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /api/alive, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /alive, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests: {cpu: 100m, memory: 768Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+        # Copies the vault.internal.white.fm certificate to the NAS every hour,
+        # so the standby there can serve the same name.
+        - name: nas-sync
+          image: busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
+          command:
+            - sh
+            - -c
+            - |
+              while true; do
+                mkdir -p /nas/tls
+                cp /tls/tls.crt /nas/tls/ssl.crt.tmp && cp /tls/tls.key /nas/tls/ssl.key.tmp \
+                  && chmod 600 /nas/tls/ssl.crt.tmp /nas/tls/ssl.key.tmp \
+                  && mv /nas/tls/ssl.crt.tmp /nas/tls/ssl.crt && mv /nas/tls/ssl.key.tmp /nas/tls/ssl.key \
+                  && echo "$(date -Iseconds) certificate copied" || echo "$(date -Iseconds) copy failed"
+                sleep 3600
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 1m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+            - name: nas
+              mountPath: /nas
+              subPath: bitwarden
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: bitwarden-data
+        - name: logs
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tls
+          secret:
+            secretName: vault-tls
+        # /volume1/longhorn-backups/bitwarden/{backups,tls} on the Synology,
+        # read by the standby (standby/compose.yaml).
+        - name: nas
+          nfs:
+            server: 10.100.1.20
+            path: /volume1/longhorn-backups
