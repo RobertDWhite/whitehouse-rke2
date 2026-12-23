@@ -1,16 +1,16 @@
 #!/bin/sh
-# Bitwarden standby control, run on the NAS as root (sudo).
+# Vaultwarden standby control, run on the NAS as root (sudo).
 #   failover.sh start [archive]  restore the newest cluster archive (or the one
 #                                given) and start the standby
-#   failover.sh stop             stop the standby (take a backup first if it
-#                                was used: see README "Failing back")
+#   failover.sh stop             stop the standby (see README "Failing back"
+#                                if it was used)
 #   failover.sh status           container state and newest archive age
 set -eu
 cd "$(dirname "$0")"
 DOCKER=/usr/local/bin/docker
-APP=/volume1/docker/appdata/bitwarden-standby
+DATA=/volume1/docker/appdata/bitwarden-standby/data
 CLUSTER=/volume1/longhorn-backups/bitwarden
-newest() { ls -1t "$CLUSTER"/backups/bitwarden-lite_*.tar.gz 2>/dev/null | head -1; }
+newest() { ls -1t "$CLUSTER"/backups/vaultwarden_*.tar.gz 2>/dev/null | head -1; }
 
 case "${1:-status}" in
   start)
@@ -18,14 +18,15 @@ case "${1:-status}" in
     [ -n "$archive" ] && [ -f "$archive" ] || { echo "no archive found in $CLUSTER/backups" >&2; exit 1; }
     echo "restoring $archive"
     $DOCKER compose stop >/dev/null 2>&1 || true
-    mkdir -p "$APP/config" "$APP/logs" "$APP/backups"
-    chown -R 999:999 "$APP"
-    # restore-db.sh takes the path as the container sees it
-    $DOCKER compose run --rm --no-deps --entrypoint /restore-db.sh bitwarden \
-      "/cluster-backups/$(basename "$archive")" --clean --yes
-    # the cluster terminates TLS at the gateway; here Lite serves it itself
-    install -o 999 -g 999 -m 600 "$CLUSTER/tls/ssl.crt" "$APP/config/ssl.crt"
-    install -o 999 -g 999 -m 600 "$CLUSTER/tls/ssl.key" "$APP/config/ssl.key"
+    rm -rf "$DATA"
+    mkdir -p "$DATA"
+    tar -xzf "$archive" -C "$DATA"
+    [ -f "$DATA/db.sqlite3" ] || { echo "archive has no db.sqlite3" >&2; exit 1; }
+    # the cluster terminates TLS at the gateway; here Vaultwarden serves it itself
+    install -m 600 "$CLUSTER/tls/ssl.crt" "$DATA/ssl.crt"
+    install -m 600 "$CLUSTER/tls/ssl.key" "$DATA/ssl.key"
+    chown -R 1000:1000 "$DATA"
+    chmod 700 "$DATA"
     $DOCKER compose up -d
     echo "started: https://vault.internal.white.fm at 10.100.1.26 once DNS points there"
     ;;
