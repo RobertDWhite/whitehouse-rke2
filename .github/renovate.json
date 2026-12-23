@@ -159,6 +159,19 @@
       "depNameTemplate": "seeARMS/keystone",
       "packageNameTemplate": "https://github.com/seeARMS/keystone.git",
       "datasourceTemplate": "git-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "Upstream Yopass source for the internal yopass image: the Dockerfile ADDs jhaals/yopass at the release tag's commit, with the tag in the comment above it.",
+      "managerFilePatterns": [
+        "/^images/yopass/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "# jhaals/yopass tag (?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\\s*\\nADD https://github\\.com/jhaals/yopass\\.git#(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "depNameTemplate": "jhaals/yopass",
+      "packageNameTemplate": "https://github.com/jhaals/yopass.git",
+      "datasourceTemplate": "git-tags"
     }
   ],
   "packageRules": [
@@ -336,6 +349,20 @@
       "automerge": false,
       "prBodyNotes": [
         "After merging, rebuild `registry.internal.white.fm/keystone-aio-pq` from `images/keystone-aio-pq` (see its README: check upstream `docker/Dockerfile.aio` and `docker/aio-entrypoint.sh`), then bump `newTag` and `digest` in `apps/home/keystone/kustomization.yaml`."
+      ]
+    },
+    {
+      "description": "Upstream Yopass (jhaals/yopass) in images/yopass. Own PR, never automerged: rebuild registry.internal.white.fm/yopass and repin newTag + digest in apps/misc/yopass/kustomization.yaml.",
+      "matchDepNames": [
+        "jhaals/yopass"
+      ],
+      "matchDatasources": [
+        "git-tags"
+      ],
+      "groupName": "Yopass upstream",
+      "automerge": false,
+      "prBodyNotes": [
+        "After merging, rebuild `registry.internal.white.fm/yopass` from `images/yopass` (see its README; check that upstream's `server/src/license.rs` still embeds `license_public.pem`), then bump `newTag` and `digest` in `apps/misc/yopass/kustomization.yaml`."
       ]
     }
   ],

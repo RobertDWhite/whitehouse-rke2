@@ -1,0 +1,182 @@
+# Yopass at https://secrets.white.fm: end-to-end encrypted secret sharing and
+# secret requests. Secrets are encrypted in the browser; the server and Valkey
+# only ever hold ciphertext. Valkey runs as a native sidecar on 127.0.0.1 with
+# an append-only file, so pending secrets and requests survive restarts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yopass
+  namespace: yopass
+spec:
+  replicas: 1
+  # RWO volume: Recreate, or Longhorn attach churn stalls the rollout.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: yopass
+  template:
+    metadata:
+      labels:
+        app: yopass
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/arch
+                    operator: In
+                    values: [amd64]
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-50]
+      initContainers:
+        - name: valkey
+          image: docker.io/valkey/valkey
+          restartPolicy: Always
+          args:
+            - --bind
+            - 127.0.0.1
+            - --port
+            - "6379"
+            - --dir
+            - /data
+            - --appendonly
+            - "yes"
+            - --appendfsync
+            - everysec
+            - --save
+            - ""
+            - --maxmemory
+            - 384mb
+            - --maxmemory-policy
+            - noeviction
+          startupProbe:
+            exec:
+              command: ["valkey-cli", "-h", "127.0.0.1", "ping"]
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["valkey-cli", "-h", "127.0.0.1", "ping"]
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            runAsUser: 999
+            runAsGroup: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      containers:
+        - name: yopass
+          image: registry.internal.white.fm/yopass
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 1337
+          envFrom:
+            - secretRef:
+                name: yopass-env
+          env:
+            - name: ADDRESS
+              value: 0.0.0.0
+            - name: PORT
+              value: "1337"
+            - name: DATABASE
+              value: redis
+            - name: REDIS
+              value: redis://127.0.0.1:6379/0
+            - name: TRUSTED_PROXIES
+              value: 10.42.0.0/16
+            - name: CORS_ALLOW_ORIGIN
+              value: https://secrets.white.fm
+            # Secrets
+            - name: ARGON2
+              value: "true"
+            - name: ALLOW_CUSTOM_EXPIRATION
+              value: "true"
+            - name: MAX_EXPIRATION
+              value: 30d
+            - name: DEFAULT_EXPIRY
+              value: 1d
+            - name: MAX_FILE_SIZE
+              value: 10MB
+            - name: DISABLE_FEATURES
+              value: "true"
+            # Sign-in (Authentik app "yopass", bound to authentik Admins).
+            # Creating secrets and requests needs a sign-in; opening a secret
+            # link and answering a request link do not.
+            - name: OIDC_ISSUER
+              value: https://auth.white.fm/application/o/yopass/
+            - name: OIDC_REDIRECT_URL
+              value: https://secrets.white.fm/auth/callback
+            - name: REQUIRE_AUTH
+              value: "true"
+            # Authentik's email scope always sends email_verified=false. Safe to
+            # skip: only the Admins group can sign in, and Authentik owns emails.
+            - name: OIDC_REQUIRE_VERIFIED_EMAIL
+              value: "false"
+            - name: AUDIT_LOG
+              value: "true"
+            - name: APP_NAME
+              value: Secrets
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: yopass-valkey
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yopass
+  namespace: yopass
+spec:
+  selector:
+    app: yopass
+  ports:
+    - name: http
+      port: 1337
+      targetPort: http
