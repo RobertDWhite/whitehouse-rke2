@@ -3,15 +3,18 @@
 #
 #   encrypt-pvc.sh <namespace> <pvc> <argo-app> <kind/name>...
 #
-# <kind/name>... are every workload that mounts the PVC. They are scaled to 0 for
-# the copy. The Argo app is paused with skip-reconcile meanwhile ("-" for no app).
+# <kind/name>... are every workload that mounts the PVC, plus any that should stop
+# with it. List clients first and the database last: they stop in that order and
+# start in reverse. Pass cronjob/<name> to suspend a CronJob that mounts it.
+# Finished pods that mount the PVC are deleted, they block releasing the claim.
+# The Argo app is paused with skip-reconcile meanwhile ("-" for no app).
 # The old PV is set to Retain and left Released, so the old volume survives.
 # Rollback: scale down, delete the PVC, clear the old PV's claimRef, recreate the
 # PVC with spec.volumeName set to the old PV.
 #
 # After it finishes, set storageClassName: longhorn-encrypted in the PVC manifest.
 # StatefulSet volumeClaimTemplates are immutable and can stay as they are.
-set -euo pipefail
+set -Eeuo pipefail # -E: the ERR trap must also fire inside k()
 ns=$1 pvc=$2 app=$3; shift 3
 k() { kubectl --request-timeout=60s "$@"; }
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }
@@ -55,13 +58,19 @@ k -n "$ns" delete pod "$job-format" --wait=true >/dev/null
 say "encrypted volume formatted"
 
 declare -a reps=()
+# setw kind/name value: replicas, or suspend for a CronJob
+setw() { case $1 in cronjob/*) k -n "$ns" patch "$1" --type=merge -p "{\"spec\":{\"suspend\":$2}}" >/dev/null ;; *) k -n "$ns" scale "$1" --replicas="$2" >/dev/null ;; esac; }
+getw() { case $1 in cronjob/*) k -n "$ns" get "$1" -o json | jq -r '.spec.suspend // false' ;; *) k -n "$ns" get "$1" -o jsonpath='{.spec.replicas}' ;; esac; }
 restore() {
-  for r in "${reps[@]}"; do k -n "$ns" scale "${r%%=*}" --replicas="${r##*=}" >/dev/null || true; done
+  for r in ${reps[@]+"${reps[@]}"}; do setw "${r%%=*}" "${r##*=}" || true; done
   [ "$app" = - ] || k -n argocd annotate application "$app" argocd.argoproj.io/skip-reconcile- >/dev/null || true
 }
 trap 'say "FAILED before the swap: original claim and volume untouched, starting the app again"; restore' ERR
 [ "$app" = - ] || k -n argocd annotate application "$app" argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
-for w in "$@"; do reps+=("$w=$(k -n "$ns" get "$w" -o jsonpath='{.spec.replicas}')"); k -n "$ns" scale "$w" --replicas=0 >/dev/null; done
+for w in "$@"; do
+  v=$(getw "$w"); reps=("$w=$v" ${reps[@]+"${reps[@]}"})
+  case $w in cronjob/*) setw "$w" true ;; *) setw "$w" 0 ;; esac
+done
 for _ in $(seq 60); do
   left=$(k -n "$ns" get pods -o json | jq -r --arg c "$pvc" '[.items[]|select(.status.phase!="Succeeded" and .status.phase!="Failed")|select(any(.spec.volumes[]?;.persistentVolumeClaim.claimName==$c))]|length')
   [ "$left" = 0 ] && break; sleep 5
@@ -122,7 +131,9 @@ k patch pv "$oldpv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"R
 # failure leave everything stopped and paused.
 trap 'say "FAILED during the swap: app left stopped and Argo paused. Old data: PV $oldpv. Encrypted copy: PV $newpv. Bind $ns/$pvc to one of them, then scale: ${reps[*]}"' ERR
 k label pv "$oldpv" pre-encryption="$ns.$pvc" --overwrite >/dev/null
-k -n "$ns" delete pvc "$new" "$pvc" --wait=true --timeout=120s >/dev/null
+done_pods=$(k -n "$ns" get pods -o json | jq -r --arg c "$pvc" '.items[]|select(.status.phase=="Succeeded" or .status.phase=="Failed")|select(any(.spec.volumes[]?;.persistentVolumeClaim.claimName==$c))|.metadata.name')
+[ -z "$done_pods" ] || k -n "$ns" delete pod $done_pods >/dev/null
+kubectl -n "$ns" delete pvc "$new" "$pvc" --wait=true --timeout=120s >/dev/null
 [ -z "${TEST_FAIL_SWAP:-}" ]
 k patch pv "$newpv" --type=json -p '[{"op":"remove","path":"/spec/claimRef"}]' >/dev/null
 jq --arg v "$newpv" '{apiVersion,kind,metadata:{name:.metadata.name,namespace:.metadata.namespace,labels:.metadata.labels,annotations:((.metadata.annotations//{})|with_entries(select(.key|test("^(pv.kubernetes.io|volume.|kubectl.)")|not)))},spec:{accessModes:.spec.accessModes,resources:.spec.resources,storageClassName:"longhorn-encrypted",volumeName:$v}}' <<<"$j" | k apply -f - >/dev/null
@@ -130,6 +141,6 @@ for _ in $(seq 30); do [ "$(k -n "$ns" get pvc "$pvc" -o jsonpath='{.status.phas
 [ "$(k -n "$ns" get pvc "$pvc" -o jsonpath='{.status.phase}')" = Bound ]
 trap - ERR
 say "swapped to $newpv (old PV $oldpv kept)"
-for r in "${reps[@]}"; do k -n "$ns" scale "${r%%=*}" --replicas="${r##*=}" >/dev/null; done
-for r in "${reps[@]}"; do k -n "$ns" rollout status "${r%%=*}" --timeout=600s 2>&1 | tail -1; done
+for r in "${reps[@]}"; do setw "${r%%=*}" "${r##*=}"; done
+for r in "${reps[@]}"; do case $r in cronjob/*) continue ;; esac; kubectl -n "$ns" rollout status "${r%%=*}" --timeout=600s 2>&1 | tail -1; done
 say "done. Argo app $app is still paused; put storageClassName in git, then remove argocd.argoproj.io/skip-reconcile"
