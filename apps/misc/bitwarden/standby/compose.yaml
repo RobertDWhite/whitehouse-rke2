@@ -1,57 +1,40 @@
-# Bitwarden standby on the Synology. Stopped in normal operation: the cluster
+# Vaultwarden standby on the Synology. Stopped in normal operation: the cluster
 # instance is the only writer. failover.sh restores the newest hourly archive
 # from the cluster and starts this; see ../README.md.
 #
-# Lives at /volume1/docker/compose/bitwarden-standby/ on the NAS, next to a
-# settings.env (mode 600, not in Git) holding BW_INSTALLATION_ID and
-# BW_INSTALLATION_KEY.
+# Lives at /volume1/docker/compose/bitwarden-standby/ on the NAS. No secrets
+# of its own: the data and RSA key come from the archive, the certificate from
+# the cluster's hourly copy.
 #
 # It gets its own LAN address (10.100.1.26, macvlan) so it can serve
 # https://vault.internal.white.fm on 443 with the cluster's certificate; DSM
-# already owns 443 on the NAS address. Lite runs unprivileged and listens on
-# 8443; the tls443 container passes 443 through to it (TCP only, the TLS is
-# Lite's). DSM's 4.4 kernel has no ip_unprivileged_port_start sysctl.
+# already owns 443 on the NAS address. Vaultwarden runs unprivileged and
+# serves TLS itself on 8443; the tls443 container passes 443 through to it
+# (TCP only). DSM's 4.4 kernel has no ip_unprivileged_port_start sysctl.
 name: bitwarden-standby
 
 services:
-  bitwarden:
-    image: ghcr.io/bitwarden/lite:2026.11.3 # keep in step with ../20-deployment.yaml
-    env_file: settings.env
+  vaultwarden:
+    image: vaultwarden/server:1.37.5 # keep in step with ../20-deployment.yaml
     environment:
-      BW_DOMAIN: vault.internal.white.fm
-      BW_DB_PROVIDER: sqlite
-      BW_DB_FILE: /etc/bitwarden/vault.db
-      BW_ENABLE_SSL: "true"
-      BW_PORT_HTTPS: "8443"
-      BW_PORT_HTTP: "8080"
-      BW_SSL_CERT: ssl.crt
-      BW_SSL_KEY: ssl.key
-      BW_ENABLE_EVENTS: "false"
-      BW_ENABLE_SCIM: "false"
-      BW_ENABLE_SSO: "false"
-      globalSettings__disableUserRegistration: "true"
-      # Its own backups while it is the live copy, kept apart from the
-      # cluster's archives (mounted read-only at /cluster-backups).
-      BACKUP_DB: "1"
-      BACKUP_INTERVAL: next hour
-      BACKUP_INTERVAL_FORMAT: "%Y-%m-%d %H:05:00"
-      BACKUP_TIMEZONE: America/New_York
-      BACKUP_RETENTION_DAYS: "14"
-      BACKUP_LITE_TAG: "2026.11.3"
-      RESTORE_STAGE_DIR: /tmp
-    user: "999:999"
+      DOMAIN: https://vault.internal.white.fm
+      DATA_FOLDER: /data
+      ROCKET_PORT: "8443"
+      ROCKET_TLS: '{certs="/data/ssl.crt",key="/data/ssl.key"}'
+      SIGNUPS_ALLOWED: "false"
+      INVITATIONS_ALLOWED: "false"
+      PASSWORD_HINTS_ALLOWED: "false"
+      SHOW_PASSWORD_HINT: "false"
+      ICON_SERVICE: internal
+      PUSH_ENABLED: "false"
+    user: "1000:1000"
     read_only: true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=768m
     security_opt:
       - no-new-privileges
     cap_drop:
       - ALL
     volumes:
-      - /volume1/docker/appdata/bitwarden-standby/config:/etc/bitwarden
-      - /volume1/docker/appdata/bitwarden-standby/logs:/var/log/bitwarden
-      - /volume1/docker/appdata/bitwarden-standby/backups:/backups
-      - /volume1/longhorn-backups/bitwarden/backups:/cluster-backups:ro
+      - /volume1/docker/appdata/bitwarden-standby/data:/data
     networks:
       lan:
         ipv4_address: 10.100.1.26
@@ -59,8 +42,8 @@ services:
 
   tls443:
     image: alpine/socat:1.8.0.3
-    network_mode: service:bitwarden
-    depends_on: [bitwarden]
+    network_mode: service:vaultwarden
+    depends_on: [vaultwarden]
     command: ["TCP-LISTEN:443,fork,reuseaddr", "TCP:127.0.0.1:8443"]
     read_only: true
     security_opt:

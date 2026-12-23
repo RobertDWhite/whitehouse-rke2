@@ -1,6 +1,6 @@
 # Break-glass secrets
 
-The password manager (`apps/misc/bitwarden`) runs on this cluster, so it cannot
+The password manager (Vaultwarden, `apps/misc/bitwarden`) runs on this cluster, so it cannot
 hold the secrets needed to repair the cluster. Those live in a separate, offline
 KeePassXC database instead.
 
@@ -21,8 +21,7 @@ KeePassXC database instead.
 | SOPS age identity | Decrypts every `*.sops.yaml` here and in the node playbook repo |
 | 1Password service-account token | Read access to the infrastructure vault (node SSH key, NAS item) |
 | Node SSH key | Reach the RKE2 nodes without 1Password |
-| NAS account and SSH key | Run the Bitwarden standby; reach the NFS backups |
-| Bitwarden installation ID and key | Rebuild the vault server anywhere |
+| NAS account and SSH key | Run the vault standby; reach the NFS backups |
 | Cluster kubeconfig | Admin access to the API server |
 
 ## Using it
