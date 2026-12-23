@@ -1,5 +1,5 @@
 # Keeps host network socket buffers large enough for SoapyRemote on the
-# Airspy node and the RX888 node.
+# Airspy node and the RX888 node, and turns off NFS directory delegations there.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -49,6 +49,13 @@ spec:
                 if [ "$(cat /host/proc/sys/fs/inotify/max_user_instances)" -lt 1024 ]; then
                   echo 1024 > /host/proc/sys/fs/inotify/max_user_instances
                 fi
+                # Linux 7.0 enables NFSv4.1 directory delegations. Against Longhorn's
+                # NFS share they make directory listings fail with EREMOTEIO
+                # (errno 121), which crash-looped the decoders. Absent on 6.8.
+                nfs_deleg=/host/sys/module/nfsv4/parameters/directory_delegations
+                if [ -e "$nfs_deleg" ]; then
+                  echo N > "$nfs_deleg" || true
+                fi
                 sleep 300
               done
           securityContext:
@@ -61,7 +68,7 @@ spec:
               command:
                 - /bin/sh
                 - -lc
-                - '[ "$(cat /host/proc/sys/net/core/wmem_max)" = "44040192" ] && [ "$(cat /host/sys/module/usbcore/parameters/usbfs_memory_mb)" = "1024" ] && [ "$(cat /host/proc/sys/fs/inotify/max_user_instances)" -ge 1024 ]'
+                - '[ "$(cat /host/proc/sys/net/core/wmem_max)" = "44040192" ] && [ "$(cat /host/sys/module/usbcore/parameters/usbfs_memory_mb)" = "1024" ] && [ "$(cat /host/proc/sys/fs/inotify/max_user_instances)" -ge 1024 ] && { [ ! -e /host/sys/module/nfsv4/parameters/directory_delegations ] || [ "$(cat /host/sys/module/nfsv4/parameters/directory_delegations)" = "N" ]; }'
             initialDelaySeconds: 5
             periodSeconds: 30
           resources:
