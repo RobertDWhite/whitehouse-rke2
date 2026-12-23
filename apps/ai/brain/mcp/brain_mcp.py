@@ -27,6 +27,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 REPO_DIR = os.environ.get("REPO_DIR", "/work/repo")
 META_DIR = os.environ.get("META_DIR", "/work/meta")
 MCP_TOKEN = os.environ["MCP_TOKEN"]
+# Full-access token: only ZeroClaw's mcp-gateway holds it. MCP_TOKEN (every other
+# client: Claude, Codex, OpenCode...) gets a view without the folders in
+# RESTRICTED_HIDE (iMessage threads), and without lines linking into them.
+MCP_FULL_TOKEN = os.environ.get("MCP_FULL_TOKEN", "")
+RESTRICTED_HIDE = tuple(f.strip().strip("/") + "/" for f in
+                        os.environ.get("RESTRICTED_HIDE", "Messages").split(",") if f.strip())
+CTX = threading.local()
 PORT = int(os.environ.get("PORT", "8080"))
 ENTITIES_DIR = os.environ.get("ENTITIES_DIR", "Entities").strip("/")
 ENTITY_KINDS = [k for k in os.environ.get("ENTITY_KINDS", "People,Companies,Businesses,Properties").split(",") if k]
@@ -173,7 +180,8 @@ class Snapshot:
         self.entity_names = []  # (lower key, path) for fuzzy matching
 
 
-SNAP = Snapshot()
+SNAP = Snapshot()      # full view
+SNAP_R = Snapshot()    # restricted view (RESTRICTED_HIDE removed)
 LOAD_LOCK = threading.Lock()
 
 
@@ -231,26 +239,54 @@ def load(force=False):
                 except OSError:
                     continue
                 notes[rel] = Note(rel, text, lastmod.get(rel))
-        snap = Snapshot()
-        snap.head, snap.commit_ts, snap.loaded_at = head, commit_ts, time.time()
-        snap.notes = notes
-        for p in notes:
-            snap.lower.setdefault(p.lower(), []).append(p)
-        prefixes = tuple(f"{ENTITIES_DIR}/{k}/" for k in ENTITY_KINDS)
-        for p, n in notes.items():
-            if not p.startswith(prefixes):
-                continue
-            keys = {os.path.splitext(os.path.basename(p))[0]}
-            keys.update(as_list(n.meta.get("name")))
-            keys.update(as_list(n.meta.get("aliases")))
-            for k in keys:
-                k = k.strip().lower()
-                if k:
-                    snap.entities.setdefault(k, []).append(p)
-                    snap.entity_names.append((k, p))
+        snap = build_snapshot(notes, head, commit_ts)
+        snap_r = build_snapshot(restrict(notes), head, commit_ts)
+        globals()["SNAP_R"] = snap_r
         globals()["SNAP"] = snap
         logging.info("loaded %d notes (%d entity keys) at %s in %.1fs",
                      len(notes), len(snap.entities), head[:12], time.time() - t0)
+
+
+def restrict(notes):
+    """Drop hidden folders, and lines that link into them."""
+    if not RESTRICTED_HIDE:
+        return notes
+    links = tuple("[[" + h for h in RESTRICTED_HIDE) + tuple("](" + h for h in RESTRICTED_HIDE)
+    out = {}
+    for p, n in notes.items():
+        if p.startswith(RESTRICTED_HIDE):
+            continue
+        if any(l in n.text for l in links):
+            text = "\n".join(line for line in n.text.split("\n") if not any(l in line for l in links))
+            n = Note(p, text, n.mtime)
+        out[p] = n
+    return out
+
+
+def build_snapshot(notes, head, commit_ts):
+    snap = Snapshot()
+    snap.head, snap.commit_ts, snap.loaded_at = head, commit_ts, time.time()
+    snap.notes = notes
+    for p in notes:
+        snap.lower.setdefault(p.lower(), []).append(p)
+    prefixes = tuple(f"{ENTITIES_DIR}/{k}/" for k in ENTITY_KINDS)
+    for p, n in notes.items():
+        if not p.startswith(prefixes):
+            continue
+        keys = {os.path.splitext(os.path.basename(p))[0]}
+        keys.update(as_list(n.meta.get("name")))
+        keys.update(as_list(n.meta.get("aliases")))
+        for k in keys:
+            k = k.strip().lower()
+            if k:
+                snap.entities.setdefault(k, []).append(p)
+                snap.entity_names.append((k, p))
+    return snap
+
+
+def cur():
+    """The snapshot this request may see."""
+    return SNAP if getattr(CTX, "full", False) else SNAP_R
 
 
 def reload_loop():
@@ -282,7 +318,7 @@ def norm_path(path):
 
 
 def resolve(path):
-    snap = SNAP
+    snap = cur()
     p = norm_path(path)
     cands = [p] if p.lower().endswith(".md") else [p + ".md", p]
     for c in cands:
@@ -357,7 +393,7 @@ def tool_search(query, path_prefix=None, limit=20, regex=False, case_sensitive=F
     except re.error as e:
         raise ToolError(f"bad regex: {e}")
     keep = prefix_filter(path_prefix)
-    snap = SNAP
+    snap = cur()
     results = []
     for p, n in snap.notes.items():
         if not keep(p):
@@ -410,7 +446,7 @@ def tool_read_note(path, max_chars=20000, offset=0):
 def tool_get_entity(name, kind=None, max_chars=20000):
     if not name or not str(name).strip():
         raise ToolError("name is required")
-    snap = SNAP
+    snap = cur()
     key = str(name).strip().lower()
     kinds = None
     if kind:
@@ -459,7 +495,7 @@ def tool_list_recent(path_prefix=None, days=7, limit=20, sort="modified"):
     days = clamp(days, 1, 3650, 7)
     limit = clamp(limit, 1, 200, 20)
     keep = prefix_filter(path_prefix)
-    snap = SNAP
+    snap = cur()
     rows = []
     if sort == "date":
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
@@ -497,7 +533,7 @@ def tool_outline(path):
 
 
 def tool_list_dir(path=""):
-    snap = SNAP
+    snap = cur()
     pre = (path or "").strip().strip("/")
     pl = pre.lower() + "/" if pre else ""
     dirs, files = {}, []
@@ -518,7 +554,7 @@ def tool_list_dir(path=""):
 
 
 def tool_repo_status():
-    snap = SNAP
+    snap = cur()
     return {"head": snap.head, "commit_time": iso(snap.commit_ts), "loaded_at": iso(snap.loaded_at),
             "notes": len(snap.notes), "entity_keys": len(snap.entities)}
 
@@ -645,10 +681,16 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def authorized(self):
+        """Sets CTX.full for the full-access token; False when unauthorized."""
+        CTX.full = False
         h = self.headers.get("Authorization", "")
         if h[:7].lower() != "bearer ":
             return False
-        return hmac.compare_digest(h[7:].strip().encode(), MCP_TOKEN.encode())
+        tok = h[7:].strip().encode()
+        if MCP_FULL_TOKEN and hmac.compare_digest(tok, MCP_FULL_TOKEN.encode()):
+            CTX.full = True
+            return True
+        return hmac.compare_digest(tok, MCP_TOKEN.encode())
 
     def do_GET(self):
         if self.path == "/healthz":

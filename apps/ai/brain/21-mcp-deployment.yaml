@@ -39,9 +39,16 @@ spec:
               value: /work/repo
             - name: META_DIR
               value: /work/meta
+            # MCP_TOKEN: every client except ZeroClaw; sees no Messages/ (iMessage).
             - name: MCP_TOKEN
               valueFrom:
                 secretKeyRef: {name: brain-mcp, key: MCP_TOKEN}
+            # Full view, held only by ZeroClaw's mcp-gateway (apps/ai/mcp-gateway).
+            - name: MCP_FULL_TOKEN
+              valueFrom:
+                secretKeyRef: {name: brain-mcp, key: MCP_FULL_TOKEN}
+            - name: RESTRICTED_HIDE
+              value: Messages
           volumeMounts:
             - {name: script, mountPath: /app, readOnly: true}
             - {name: work, mountPath: /work, readOnly: true}
