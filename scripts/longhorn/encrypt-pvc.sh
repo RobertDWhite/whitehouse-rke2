@@ -7,7 +7,8 @@
 # with it. List clients first and the database last: they stop in that order and
 # start in reverse. Pass cronjob/<name> to suspend a CronJob that mounts it.
 # Finished pods that mount the PVC are deleted, they block releasing the claim.
-# The Argo app is paused with skip-reconcile meanwhile ("-" for no app).
+# The Argo app is paused with skip-reconcile meanwhile ("-" for
+# no app, "a,b" when a second app owns the PVC manifest).
 # The old PV is set to Retain and left Released, so the old volume survives.
 # Rollback: scale down, delete the PVC, clear the old PV's claimRef, recreate the
 # PVC with spec.volumeName set to the old PV.
@@ -63,10 +64,10 @@ setw() { case $1 in cronjob/*) k -n "$ns" patch "$1" --type=merge -p "{\"spec\":
 getw() { case $1 in cronjob/*) k -n "$ns" get "$1" -o json | jq -r '.spec.suspend // false' ;; *) k -n "$ns" get "$1" -o jsonpath='{.spec.replicas}' ;; esac; }
 restore() {
   for r in ${reps[@]+"${reps[@]}"}; do setw "${r%%=*}" "${r##*=}" || true; done
-  [ "$app" = - ] || k -n argocd annotate application "$app" argocd.argoproj.io/skip-reconcile- >/dev/null || true
+  [ "$app" = - ] || k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile- >/dev/null || true
 }
 trap 'say "FAILED before the swap: original claim and volume untouched, starting the app again"; restore' ERR
-[ "$app" = - ] || k -n argocd annotate application "$app" argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
+[ "$app" = - ] || k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
 for w in "$@"; do
   v=$(getw "$w"); reps=("$w=$v" ${reps[@]+"${reps[@]}"})
   case $w in cronjob/*) setw "$w" true ;; *) setw "$w" 0 ;; esac
