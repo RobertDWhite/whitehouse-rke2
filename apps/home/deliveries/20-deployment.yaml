@@ -1,6 +1,6 @@
 # deliveries: what USPS, FedEx and UPS say is coming to the house, read from
-# their notification mail. Script: src/deliveries.py. No volume: everything is
-# rebuilt from the mailbox at start.
+# their notification mail. Script: src/deliveries.py. Packages are rebuilt from the
+# mailbox at start; /data keeps what the doorbell camera saw (src/porch.py).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -10,6 +10,8 @@ metadata:
     app: deliveries
 spec:
   replicas: 1
+  strategy:
+    type: Recreate # ReadWriteOnce volume
   selector:
     matchLabels:
       app: deliveries
@@ -23,6 +25,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -43,6 +46,16 @@ spec:
             # skip inbox, label Deliveries. Read alongside the carrier senders.
             - name: GMAIL_LABEL
               value: Deliveries
+            - name: DATA_DIR
+              value: /data
+            # Counts parcels on the porch and reads uniforms and labels.
+            - name: VISION_URL
+              value: http://qwen-router.qwen-flash.svc.cluster.local:8000
+            - name: VISION_MODEL
+              value: qwen4-35b-a3b
+            # Home Assistant saves the doorbell snapshots here before it calls.
+            - name: SNAPSHOT_URL
+              value: http://10.100.1.30:8123/local
           envFrom:
             - secretRef:
                 name: deliveries-env
@@ -50,6 +63,8 @@ spec:
             - name: script
               mountPath: /app
               readOnly: true
+            - name: data
+              mountPath: /data
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 10
@@ -70,3 +85,6 @@ spec:
         - name: script
           configMap:
             name: deliveries-script
+        - name: data
+          persistentVolumeClaim:
+            claimName: deliveries-data

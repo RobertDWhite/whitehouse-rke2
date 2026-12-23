@@ -2,8 +2,9 @@
 """deliveries: what USPS, FedEx, UPS and Amazon say is coming to the house.
 
 Reads the carriers' own notification mail from Gmail (read-only OAuth), because
-that is the only place all three publish a recipient's inbound packages. All
-state is rebuilt from the mailbox, so there is no database to lose.
+that is the only place all three publish a recipient's inbound packages.
+Packages are rebuilt from the mailbox at start; only what the doorbell camera saw
+and what was learned from it (porch.py) is kept on disk.
 
 Amazon comes from Tally, which keeps a signed-in Amazon session and reads each
 order's Track package page: status line, carrier and tracking number. A package
@@ -24,6 +25,7 @@ import base64
 import collections
 import datetime as dt
 import email.utils
+import hmac
 import html
 import json
 import os
@@ -37,6 +39,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
+
+import porch
 
 TZ = ZoneInfo(os.environ.get("TZ") or "America/New_York")
 POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "300"))
@@ -57,6 +61,8 @@ TRACK_URL = {
 TALLY_URL = os.environ.get("TALLY_URL", "http://tally.tally.svc.cluster.local:8080").rstrip("/")
 TALLY_TOKEN = os.environ.get("TALLY_TOKEN", "")
 AMAZON_STALE = dt.timedelta(hours=2)
+# Home Assistant sends this with every porch call.
+PORCH_TOKEN = os.environ.get("PORCH_TOKEN", "")
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 # Event statuses, as stated by a carrier in one email.
@@ -537,6 +543,18 @@ def amazon_packages(feed, now):
     return list(out.values())
 
 
+def amazon_returns(feed, now):
+    """Amazon return windows still open, soonest first."""
+    out = []
+    for r in feed.get("returns") or []:
+        day = dt.date.fromisoformat(r["return_by"])
+        items = [short_title(t) for t in r.get("items") or [] if t]
+        if day >= now.date() and items:
+            out.append({"day": day, "order": r["order_id"], "url": TRACK_URL["amazon"].format(r["order_id"]),
+                        "name": items[0] + (f" +{len(items) - 1}" if len(items) > 1 else "")})
+    return sorted(out, key=lambda r: (r["day"], r["name"]))
+
+
 def same_number(a, b):
     if a == b:
         return True
@@ -720,6 +738,7 @@ ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid va
 li{display:flex;gap:1rem;justify-content:space-between;padding:.75rem .9rem;border-top:1px solid var(--line)}li:first-child{border-top:0}
 li>div{min-width:0}.when{text-align:right;flex:none;max-width:45%}.today .when b{color:var(--go)}b{font-weight:600}
 a{color:inherit;text-underline-offset:.15em}.num{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.porch{border-left:.25rem solid var(--go);padding:.2rem 0 .2rem .8rem;margin-top:1rem;font-weight:600}
 details{margin-top:1.75rem}summary{cursor:pointer;font-weight:600;margin-bottom:.5rem}footer{margin-top:2rem}footer p{margin:.2rem 0}
 """
 
@@ -732,8 +751,15 @@ def sender_name(p):
     return who.title() if who.isupper() and len(who) > 4 else who
 
 
-def summary(snap, now):
+def shared_name(p):
+    """For speakers and wall screens: never what is inside an Amazon package."""
+    return "Amazon package" if p["sender"] == "Amazon" else sender_name(p)
+
+
+def summary(snap, now, door=None):
     """Small fixed-shape view for Home Assistant: counts plus a few short lines.
+
+    Home Assistant shows these on shared screens, so Amazon items are not named.
 
     Counts are null when the mailbox has not been read recently, so a dashboard
     shows "unknown" instead of a reassuring zero."""
@@ -744,13 +770,17 @@ def summary(snap, now):
         return [p for p in inbound if p["status"] in statuses]
 
     def line(p, when=True):
-        parts = [NAMES[p["carrier"]], sender_name(p) or "sender not given"]
+        name = shared_name(p)
+        parts = [name] if p["carrier"] == "amazon" and name else [NAMES[p["carrier"]], name or "sender not given"]
         if when:
             parts.append(day_name(p["eta"], now) or "no date yet")
         elif p["window"]:
             parts.append(p["window"])
+        elif usual.get(p["carrier"]):
+            parts.append("usually " + usual[p["carrier"]])
         return " · ".join(parts)
 
+    usual = door.usual() if door else {}
     fresh = snap["fresh"]
     due = of(TODAY)
     coming = of(TRANSIT)
@@ -767,11 +797,29 @@ def summary(snap, now):
         "today_list": [line(p, when=False) for p in due][:10] if fresh else [],
         "coming_list": [line(p) for p in coming if p["eta"]][:10] if fresh else [],
         "attention_list": [line(p) for p in of(EXCEPTION, OVERDUE)][:10] if fresh else [],
+        "porch": door.public(now.timestamp()) if door else None,
+        "usual": {NAMES[c]: hours for c, hours in usual.items()},
+        "notices": door.pending(now.timestamp()) if door else 0,
     }
 
 
-def render(snap, now):
+def camera_words(drop):
+    """What the page says about one drop-off."""
+    if drop["confirmed"]:
+        return NAMES[drop["confirmed"]], "confirmed by the carrier"
+    guess = drop["guess"]
+    if guess["doubtful"]:
+        return "No package visible", "the camera reported one"
+    who = porch.carrier_words(guess)
+    return (who[0].upper() + who[1:] if who else "Unexpected package"), "" if guess["expected"] else "nothing was listed for it"
+
+
+def render(snap, now, door=None, returns=()):
     esc = html.escape
+    ts = now.timestamp()
+    usual = door.usual() if door else {}
+    seen = door.seen_at() if door else {}
+    packages = {porch.pid(p): p for p in snap["packages"]}
     inbound = [p for p in snap["packages"] if p["direction"] == "inbound"]
     recent = (now.date() - dt.timedelta(days=5)).isoformat()
 
@@ -782,7 +830,7 @@ def render(snap, now):
         who = sender_name(p) or "Sender not given"
         day = day_name(p["eta"], now)
         top, sub = {
-            TODAY: ("Today", p["window"]),
+            TODAY: ("Today", p["window"] or (f"usually {usual[p['carrier']]}" if p["carrier"] in usual else "")),
             DELIVERED: (f"Delivered {day}", p["window"]),
             LIKELY: ("Probably delivered", f"was due {day}; USPS stopped listing it"),
             OVERDUE: (f"Was due {day}", "no delivery confirmation yet"),
@@ -795,6 +843,8 @@ def render(snap, now):
             facts.append("for " + esc(p["recipient"]))
         if p["note"]:
             facts.append(esc(p["note"]))
+        if porch.pid(p) in seen:
+            facts.append(f"camera saw it at {porch.clock(seen[porch.pid(p)])}")
         return (f'<li><div><b>{esc(who)}</b><p class="dim">{" · ".join(facts)}</p></div>'
                 f'<div class="when"><b>{esc(top)}</b><p class="dim">{esc(sub)}</p></div></li>')
 
@@ -812,6 +862,12 @@ def render(snap, now):
     sub = f"USPS is also bringing {mail} piece{'' if mail == 1 else 's'} of mail." if mail else ""
     parts = [f"<h1>{headline}</h1>", f'<p class="dim">{sub}</p>' if sub else ""]
     parts += [f'<p class="warn">{esc(x)}</p>' for x in snap["problems"]]
+    if door:
+        w = door.public(ts)
+        if w["waiting"]:
+            n = w["parcels"] or 1
+            parts.append(f'<p class="porch">{porch.plural(n, "package")} on the porch since '
+                         f'{day_name(w["since"][:10], now)} {dt.datetime.fromisoformat(w["since"]):%-I:%M %p}</p>')
     transit = of(TRANSIT)
     parts += [
         group("Needs attention", of(EXCEPTION)),
@@ -822,6 +878,22 @@ def render(snap, now):
         group("Label created, not shipped yet", of(LABEL)),
         group("Last 5 days", [p for p in reversed(of(DELIVERED, LIKELY)) if (p["eta"] or "") >= recent]),
     ]
+    drops = door.recent(ts) if door else []
+    if drops:
+        rows = []
+        for d in drops:
+            who, sub = camera_words(d)
+            at = dt.datetime.fromisoformat(d["at"])
+            names = porch.listing(sender_name(packages[i]) for i in d["packages"] if i in packages)
+            facts = [x for x in (esc(names), esc(sub), f'<a href="/porch/{d["id"]}.jpg">photo</a>' if d["photo"] else "") if x]
+            rows.append(f'<li><div><b>{esc(who)}</b><p class="dim">{" · ".join(facts)}</p></div><div class="when">'
+                        f'<b>{day_name(d["at"][:10], now)}</b><p class="dim">{at:%-I:%M %p}</p></div></li>')
+        parts.append(f'<h2>Seen by the doorbell <span>{len(rows)}</span></h2><ul>{"".join(rows)}</ul>')
+    closing = [r for r in returns if (r["day"] - now.date()).days <= 8]
+    if closing:
+        rows = "".join(f'<li><div><a href="{esc(r["url"])}" rel="noreferrer">{esc(r["name"])}</a></div>'
+                       f'<div class="when">{day_name(r["day"].isoformat(), now)}</div></li>' for r in closing)
+        parts.append(f"<details><summary>Amazon returns closing soon ({len(closing)})</summary><ul>{rows}</ul></details>")
     quiet = [p for p in of(UNKNOWN) if now - p["at"] < dt.timedelta(days=21)]
     if quiet:
         parts.append(f'<details><summary>No recent news ({len(quiet)})</summary><ul>{"".join(map(item, quiet))}</ul></details>')
@@ -831,7 +903,7 @@ def render(snap, now):
     foot = []
     for c, s in snap["sources"].items():
         last = f"{day_name(s['last'].date().isoformat(), now)} {s['last']:%-I:%M %p}" if s["last"] else "never"
-        foot.append(f"<p>{NAMES[c]}: last update {last}</p>")
+        foot.append(f"<p>{NAMES[c]}: last update {last}" + (f", usually comes {usual[c]}" if c in usual else "") + "</p>")
     if snap["updated"]:
         foot.append(f"<p>Mailbox checked {snap['updated']:%-I:%M %p}</p>")
     parts.append(f'<footer class="dim">{"".join(foot)}</footer>')
@@ -843,6 +915,11 @@ def render(snap, now):
 class State:
     parsed, updated, error = None, None, "starting"
     tally = Tally()
+    door = None  # porch.Porch, opened at start
+
+    @classmethod
+    def snap(cls, now):
+        return snapshot(cls.parsed, cls.updated, cls.error, now, (cls.tally.feed, cls.tally.error))
 
 
 def poll_forever():
@@ -852,7 +929,13 @@ def poll_forever():
         try:
             parsed = box.poll()
             State.parsed, State.updated, State.error = parsed, dt.datetime.now(TZ), ""
-            snap = snapshot(parsed, State.updated, "", State.updated, (State.tally.feed, State.tally.error))
+            snap = State.snap(State.updated)
+            try:
+                now = State.updated.timestamp()
+                State.door.follow(snap["packages"], now)
+                State.door.returns_digest(amazon_returns(State.tally.feed or {}, State.updated), now)
+            except Exception:  # the camera side must never stop the tracking
+                log("porch update failed:", traceback.format_exc())
             counts = collections.Counter(p["status"] for p in snap["packages"] if p["direction"] == "inbound")
             log(f"{len(parsed)} messages, inbound {dict(counts)}, problems {snap['problems']}")
         except Exception as e:
@@ -867,21 +950,55 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/healthz":
             return self.reply(200, b"ok", "text/plain")
-        snap = snapshot(State.parsed, State.updated, State.error, now, (State.tally.feed, State.tally.error))
+        photo = re.fullmatch(r"/porch/(\d{1,9})\.jpg", path)
+        if photo:
+            data = State.door.photo(int(photo[1]))
+            return self.reply(200, data, "image/jpeg") if data else self.reply(404, b"no photo", "text/plain")
+        snap = State.snap(now)
         if path == "/api/packages":
-            return self.reply(200, to_json(snap), "application/json")
+            seen = State.door.seen_at()
+            for p in snap["packages"]:
+                at = seen.get(porch.pid(p))
+                p["camera_at"] = porch.iso(at) if at else None
+            return self.reply(200, to_json({**snap, "drops": State.door.recent(now.timestamp())}), "application/json")
         if path == "/api/summary":
-            return self.reply(200, to_json(summary(snap, now)), "application/json")
+            return self.reply(200, to_json(summary(snap, now, State.door)), "application/json")
         if path == "/":
-            return self.reply(200, render(snap, now), "text/html; charset=utf-8")
+            returns = amazon_returns(State.tally.feed or {}, now)
+            return self.reply(200, render(snap, now, State.door, returns), "text/html; charset=utf-8")
         self.reply(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        """Home Assistant's porch calls. Answers can name items, so they need the token."""
+        given = self.headers.get("Authorization", "")
+        if not PORCH_TOKEN or not hmac.compare_digest(given.encode(), f"Bearer {PORCH_TOKEN}".encode()):
+            return self.reply(401, b"unauthorized", "text/plain")
+        size = int(self.headers.get("Content-Length") or 0)
+        if size > 10_000:
+            return self.reply(413, b"too large", "text/plain")
+        try:
+            body = json.loads(self.rfile.read(size) or b"{}")
+            assert isinstance(body, dict)
+        except (ValueError, AssertionError):
+            return self.reply(400, b"bad json", "text/plain")
+        now = dt.datetime.now(TZ)
+        if self.path == "/api/porch/drop":
+            out = State.door.drop_off(State.snap(now)["packages"], now.timestamp(), str(body.get("visitor") or "")[:300])
+            log("drop-off", {k: out.get(k) for k in ("id", "merged", "announce")})
+        elif self.path == "/api/porch/check":
+            out = State.door.check(str(body.get("reason") or "routine"), now.timestamp())
+        elif self.path == "/api/porch/notices":
+            out = {"notices": State.door.take(now.timestamp())}
+        else:
+            return self.reply(404, b"not found", "text/plain")
+        self.reply(200, to_json(out), "application/json")
 
     def reply(self, code, data, kind):
         self.send_response(code)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'")
         self.end_headers()
         self.wfile.write(data)
 
@@ -890,6 +1007,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    State.door = porch.Porch(name=sender_name)
     threading.Thread(target=poll_forever, daemon=True).start()
     log("listening on :8080")
     try:
