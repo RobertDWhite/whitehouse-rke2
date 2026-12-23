@@ -252,7 +252,7 @@ class Amazon(unittest.TestCase):
         self.assertIn("with OnTrac", got["D10012345678"]["note"])
         s = d.summary(snap, at(22, 10))
         self.assertEqual(s["today"], 1)
-        self.assertEqual(s["today_list"], ["Amazon · Wooden Play Kitchen · 2 PM - 6 PM"])
+        self.assertEqual(s["today_list"], ["Amazon package · 2 PM - 6 PM"])
 
     def test_signed_out_and_unreachable_are_problems(self):
         stale = {"connected": True, "last_ok": at(21, 9).isoformat(), "error": "Amazon signed this session out; reconnect Amazon in the app", "shipments": []}

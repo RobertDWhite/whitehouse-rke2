@@ -1,12 +1,10 @@
 //@include lib_common
-//@include lib_ha
 // Every 10 minutes: read the deliveries app (apps/home/deliveries), which keeps
 // one record per tracking number from the carriers' own mail and Amazon, and post changes
-// to the delivery room: due today, delivered (with the doorbell's last package
-// detection), exceptions, the day's USPS mail count, and carriers that stopped
+// to the delivery room: due today, delivered (with the time the doorbell camera
+// saw it, once matched), exceptions, the day's USPS mail count, and carriers that stopped
 // being readable. Quiet before 7:00.
 const room = env('DELIVERY_ROOM', 'PROTECT');
-const doorbell = env('DELIVERY_DOORBELL_EVENT', '');
 const zone = env('GENERIC_TIMEZONE', 'America/New_York');
 const now = new Date();
 if (Number(now.toLocaleString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: zone })) < 7) {
@@ -36,24 +34,13 @@ if (data.fresh) {
   // Only today's deliveries: Amazon reports older ones when it first lists a package.
   const deliveredToday = (p) => p.status !== 'delivered' || new Date(p.at).toLocaleDateString('en-CA', { timeZone: zone }) === today;
   const fresh = inbound.filter((p) => ['today', 'delivered', 'exception'].includes(p.status) && deliveredToday(p) && announced[p.number] !== key(p));
-  let seen = '';
-  if (!first && doorbell && fresh.some((p) => p.status === 'delivered')) {
-    try {
-      const at = Date.parse((await ha('GET', `/api/states/${doorbell}`)).state);
-      if (Date.now() - at < 3 * 3600e3) {
-        seen = ` (doorbell saw a package at ${new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })})`;
-      }
-    } catch (error) {
-      console.log(`doorbell state unavailable: ${errText(error)}`);
-    }
-  }
   const icon = { exception: '⚠️', today: '🚚', delivered: '📦' };
   const words = { exception: 'needs attention', today: 'due today', delivered: 'delivered' };
   for (const status of ['exception', 'today', 'delivered']) {
     for (const p of fresh.filter((x) => x.status === status)) {
       const name = `${carriers[p.carrier]}${p.sender ? ` from ${p.sender}` : ` …${p.number.slice(-4)}`}`;
       const extra = [p.window, p.note].filter(Boolean).join(', ');
-      if (!first) lines.push(`${icon[status]} ${name}: ${words[status]}${extra ? `, ${extra}` : ''}${status === 'delivered' ? seen : ''}`);
+      if (!first) lines.push(`${icon[status]} ${name}: ${words[status]}${extra ? `, ${extra}` : ''}${status === 'delivered' && p.camera_at ? ` (camera saw it at ${new Date(p.camera_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })})` : ''}`);
       announced[p.number] = key(p);
     }
   }
