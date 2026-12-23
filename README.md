@@ -28,7 +28,7 @@ The following examples illustrate how applications use the cluster. The reposito
 
 | Area | Examples |
 | --- | --- |
-| Local AI and audio | vLLM serves Qwen models alongside Ollama. Riffado handles transcription, and Hermes runs agent workflows. |
+| Local AI and audio | vLLM serves Qwen models alongside Ollama. Riffado handles transcription, and ZeroClaw is the local personal agent on Matrix and iMessage. |
 | Messaging and automation | Synapse hosts Matrix conversations. n8n coordinates workflows across services. |
 | Media | Immich manages photos and video. Audiobookshelf serves spoken-word libraries. |
 | Personal applications | Tally, Meerkat, and Jetlog provide finance, contact management, and flight logging tools. |
