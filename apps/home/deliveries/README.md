@@ -91,7 +91,9 @@ under `/local/porch/` and calls `POST /api/porch/drop`. The app then:
 
 - Packages have no database: the last 45 days are re-read at start (about a minute).
   `porch.db` on the `deliveries-data` volume holds camera drop-offs (photos for 14
-  days) and past arrival times; losing it loses only that history.
+  days) and past arrival times; losing it loses only that history. Writes go to
+  SQLite's log without a disk sync, because a sync on this storage can take
+  seconds; the poll thread copies them in every few minutes.
 - `11-secret.sops.yaml` holds a copy of brain-sync's Google OAuth client and
   refresh token (`gmail.readonly`). Revoking that grant stops both apps.
 - Network policy: egress to the `tally` pods on 8080 (and 4143 for the mesh);

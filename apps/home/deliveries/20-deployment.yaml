@@ -65,6 +65,10 @@ spec:
               readOnly: true
             - name: data
               mountPath: /data
+          startupProbe:  # opening the database can wait on slow storage
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 10
