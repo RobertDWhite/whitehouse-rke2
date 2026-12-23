@@ -1,0 +1,58 @@
+# LUKS2 (aes-xts-plain64, 512-bit) for sensitive volumes. Data is encrypted before
+# it leaves the node, so disks, replica traffic and Longhorn backups only hold
+# ciphertext. The passphrase is Secret longhorn-crypto (SOPS here, plus a copy in
+# 1Password). Losing it loses every volume of this class.
+# The key is 48 random bytes, so pbkdf2 is enough and avoids argon2id's
+# per-attach memory use on the small nodes.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-encrypted
+provisioner: driver.longhorn.io
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+volumeBindingMode: Immediate
+parameters:
+  encrypted: "true"
+  dataEngine: v1
+  fsType: ext4
+  numberOfReplicas: "3"
+  staleReplicaTimeout: "30"
+  dataLocality: disabled
+  disableRevisionCounter: "true"
+  unmapMarkSnapChainRemoved: ignored
+  csi.storage.k8s.io/provisioner-secret-name: longhorn-crypto
+  csi.storage.k8s.io/provisioner-secret-namespace: longhorn-system
+  csi.storage.k8s.io/node-stage-secret-name: longhorn-crypto
+  csi.storage.k8s.io/node-stage-secret-namespace: longhorn-system
+  csi.storage.k8s.io/node-publish-secret-name: longhorn-crypto
+  csi.storage.k8s.io/node-publish-secret-namespace: longhorn-system
+  csi.storage.k8s.io/node-expand-secret-name: longhorn-crypto
+  csi.storage.k8s.io/node-expand-secret-namespace: longhorn-system
+---
+# One-replica class for Velero data-mover clones of longhorn-encrypted snapshots.
+# A clone of a LUKS volume has to be opened with the same key.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-velero-backup-encrypted
+provisioner: driver.longhorn.io
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+volumeBindingMode: Immediate
+parameters:
+  encrypted: "true"
+  dataEngine: v1
+  fsType: ext4
+  numberOfReplicas: "1"
+  staleReplicaTimeout: "30"
+  dataLocality: disabled
+  disableRevisionCounter: "true"
+  csi.storage.k8s.io/provisioner-secret-name: longhorn-crypto
+  csi.storage.k8s.io/provisioner-secret-namespace: longhorn-system
+  csi.storage.k8s.io/node-stage-secret-name: longhorn-crypto
+  csi.storage.k8s.io/node-stage-secret-namespace: longhorn-system
+  csi.storage.k8s.io/node-publish-secret-name: longhorn-crypto
+  csi.storage.k8s.io/node-publish-secret-namespace: longhorn-system
+  csi.storage.k8s.io/node-expand-secret-name: longhorn-crypto
+  csi.storage.k8s.io/node-expand-secret-namespace: longhorn-system
