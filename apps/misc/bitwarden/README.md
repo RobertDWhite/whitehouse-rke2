@@ -26,7 +26,7 @@ A stopped standby copy on the Synology can take over if the cluster is down.
 
 | Where | What |
 | --- | --- |
-| `20-deployment.yaml` | `vaultwarden/server`, uid 1000, read-only root filesystem; `/data` on the `bitwarden-data` volume (Longhorn, LUKS-encrypted). Settings in `vaultwarden.env` |
+| `20-deployment.yaml` | `vaultwarden/server`, uid 1000, read-only root filesystem; `/data` on the `bitwarden-data` volume (Longhorn, LUKS-encrypted). Settings in `settings.properties` |
 | `15-certificate.yaml` | Its own Let's Encrypt certificate for `vault.internal.white.fm`, used by the gateway listener `https-vault-internal` via a ReferenceGrant |
 | NAS `/volume1/longhorn-backups/bitwarden/backups` | Hourly `vaultwarden_*.tar.gz` from the `backup` sidecar (14 days): a consistent SQLite copy (`vaultwarden backup`), `rsa_key.pem`, attachments and sends |
 | NAS `/volume1/longhorn-backups/bitwarden/tls` | The certificate, copied hourly by the same sidecar |
@@ -47,7 +47,7 @@ needed.
 2. In each account: Settings > Security > Keys: set the KDF to **Argon2id**,
    then turn on two-step login with a **FIDO2 security key** (Settings >
    Security > Two-step login > Passkey/FIDO2 WebAuthn).
-3. Close registration: `SIGNUPS_ALLOWED=false` in `vaultwarden.env`. Later
+3. Close registration: `SIGNUPS_ALLOWED=false` in `settings.properties`. Later
    users can still join through an organization invitation.
 4. For shared items: New organization (free here), invite the other account,
    confirm them, and share collections.
