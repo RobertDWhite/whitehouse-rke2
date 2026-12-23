@@ -1,0 +1,31 @@
+# Authentication shared by the inbound policies in this directory.
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: any-meshed
+  namespace: linkerd
+spec:
+  identities: ["*"]
+---
+# Kubelet probes come from the node address; the API server and other host
+# processes reach pods on another node from that node's flannel.1 address.
+# Add a new node's two addresses here.
+apiVersion: policy.linkerd.io/v1alpha1
+kind: NetworkAuthentication
+metadata:
+  name: cluster-nodes
+  namespace: linkerd
+spec:
+  networks:
+    - cidr: 10.99.5.10/32
+    - cidr: 10.42.0.0/32
+    - cidr: 10.99.5.11/32
+    - cidr: 10.42.4.0/32
+    - cidr: 10.99.5.13/32
+    - cidr: 10.42.3.0/32
+    - cidr: 10.99.5.14/32
+    - cidr: 10.42.1.0/32
+    - cidr: 10.99.5.15/32
+    - cidr: 10.42.2.0/32
+    - cidr: 10.99.5.222/32
+    - cidr: 10.42.6.0/32

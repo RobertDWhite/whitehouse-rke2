@@ -1,0 +1,73 @@
+# Ports that already serve their own TLS to clients outside the mesh: admission
+# webhooks called by the API server, and HTTPS health checks from the kubelet.
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: argocd-server-tls
+  namespace: argocd
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-server
+  port: 8080
+  accessPolicy: all-unauthenticated
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: envoy-gateway-webhook
+  namespace: envoy-gateway-system
+spec:
+  podSelector:
+    matchLabels:
+      control-plane: envoy-gateway
+  port: 9443
+  accessPolicy: all-unauthenticated
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: external-secrets-webhook
+  namespace: external-secrets
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: external-secrets-webhook
+  port: 10250
+  accessPolicy: all-unauthenticated
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: kyverno-admission-webhook
+  namespace: kyverno
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: admission-controller
+  port: 9443
+  accessPolicy: all-unauthenticated
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: kyverno-cleanup-webhook
+  namespace: kyverno
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: cleanup-controller
+  port: 9443
+  accessPolicy: all-unauthenticated
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: portainer-tls
+  namespace: portainer
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: portainer
+  port: 9443
+  accessPolicy: all-unauthenticated
