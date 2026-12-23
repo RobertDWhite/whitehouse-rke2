@@ -37,13 +37,13 @@ affinity="affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecuti
 # Reusing a volume while it is still detaching can leave Kubernetes believing it is
 # attached when Longhorn has it detached; the next pod then never starts.
 # detached <pv> <volume>. Longhorn may keep a volume attached for its own rebuild; that
-# does not block the next pod, only a leftover CSI attachment does.
+# does not block the next pod, only a leftover CSI or share manager (ReadWriteMany) attachment does.
 detached() {
   local i va csi st
   for i in $(seq 60); do
     va=$(k get volumeattachments -o json | jq --arg v "$1" '[.items[]|select(.spec.source.persistentVolumeName==$v)]|length')
     st=$(k -n longhorn-system get volumes.longhorn.io "$2" -o jsonpath='{.status.state}')
-    csi=$(k -n longhorn-system get volumeattachments.longhorn.io "$2" -o json | jq '[.spec.attachmentTickets[]?|select(.type=="csi-attacher")]|length')
+    csi=$(k -n longhorn-system get volumeattachments.longhorn.io "$2" -o json | jq '[.spec.attachmentTickets[]?|select(.type=="csi-attacher" or .type=="share-manager-controller")]|length')
     [ "$va$csi" = 00 ] && [[ $st = detached || $st = attached ]] && return 0; sleep 3
   done
   say "volume $1 did not detach"; return 1
@@ -53,7 +53,8 @@ new="$pvc-enc" job="encrypt-$(printf %s "$pvc" | cut -c1-40)"
 j=$(k -n "$ns" get pvc "$pvc" -o json)
 [ "$(jq -r .spec.storageClassName <<<"$j")" != longhorn-encrypted ] || { say "already encrypted"; exit 0; }
 oldpv=$(jq -r .spec.volumeName <<<"$j"); size=$(jq -r .spec.resources.requests.storage <<<"$j")
-[ "$(jq -r '.spec.accessModes|join(",")' <<<"$j")" = ReadWriteOnce ] || { say "only ReadWriteOnce is supported"; exit 1; }
+mode=$(jq -r '.spec.accessModes|join(",")' <<<"$j")
+case $mode in ReadWriteOnce|ReadWriteMany) ;; *) say "access mode $mode is not supported"; exit 1 ;; esac
 vol=$(k get pv "$oldpv" -o jsonpath='{.spec.csi.volumeHandle}')
 say "$ns/$pvc $size pv=$oldpv volume=$vol"
 
@@ -67,7 +68,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: $new, namespace: $ns}
 spec:
-  accessModes: [ReadWriteOnce]
+  accessModes: [$mode]
   storageClassName: longhorn-encrypted
   resources: {requests: {storage: $size}}
 ---
