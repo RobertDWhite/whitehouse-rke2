@@ -54,6 +54,10 @@ Recommended prompt shape:
 
 ## Automated customer intelligence pipeline
 
+> Retired 2026-12-23: the customer feeds moved to work servers. The `freshrss-bi-pipeline`
+> CronJob is suspended (`suspend: true`), its PVC and source are kept, and the
+> Grafana dashboard and Glance widget were removed (recover from Git history).
+
 For scheduled, customer-specific business intelligence scoring and alert generation, use:
 
 - `/Users/robert/Documents/rke2/whitehouse-rke2/freshrss/bi-pipeline/README.md`
