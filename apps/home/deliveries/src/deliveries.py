@@ -204,15 +204,50 @@ def status_from(text):
     return None
 
 
+LONG_DATE = r"([A-Z][a-z]{2,8})\.? (\d{1,2}), (\d{4})"
+CLOCK = r"(\d{1,2}:\d{2}) ?([ap])\.?m\b\.?"
+
+
+def long_date(m):
+    """A LONG_DATE match -> ISO date, or None."""
+    try:
+        return dt.datetime.strptime(f"{m[1][:3]} {m[2]} {m[3]}", "%b %d %Y").date().isoformat() if m else None
+    except ValueError:
+        return None
+
+
 def parse_usps_alert(subject, markup, at):
-    """Optional per-package USPS alerts; the number is in the subject."""
-    m = re.search(r"\b(9\d{19,33}|[A-Z]{2}\d{9}US)\b", subject.replace(" ", " "))
-    status = status_from(re.sub(r"^\W*USPS\W*", "", subject))
+    """Per-package USPS mail (Informed Delivery's package tracking notifications).
+
+    Seen: "USPS® Expected Delivery by Monday, December 28, 2026 arriving by 9:00pm <number>"."""
+    subject = subject.replace("\u00a0", " ")
+    m = re.search(r"\b(9\d{19,33}|[A-Z]{2}\d{9}US)\b", subject)
+    said = re.sub(r"^\W*USPS\W*", "", subject.replace(m[1], "") if m else subject).strip()
+    status = EXCEPTION if re.search(r"(?i)available for pick-?up|notice left", said) else status_from(said)
     if not m or not status:
         return None
-    note = subject.replace(m[1], "").strip()
-    return event("usps", m[1], status, at, note=note if status in (DELIVERED, EXCEPTION) else "",
-                 eta=at.date().isoformat() if status == TODAY else None)
+    e = event("usps", m[1], status, at, eta=long_date(re.search(LONG_DATE, said)))
+    times = [f"{t}{half.lower()}m" for t, half in re.findall(CLOCK, said, re.I)]
+    if status == DELIVERED:
+        e["note"] = re.sub(r"(?i)^(your )?(item|package)?\s*(was )?delivered\W*", "", said)
+        # "... was delivered at the front door or porch at 4:49 pm on December 22, 2026 in ..."
+        text = " ".join(text_lines(markup))
+        when = re.search(rf"(?i:delivered)\b.{{0,120}}?\b(?:(?i:at {CLOCK}) on {LONG_DATE}|on {LONG_DATE},? (?i:at {CLOCK}))", text)
+        if when:
+            clock, half, *day = when.groups()[:5] if when[1] else (when[9], when[10], when[6], when[7], when[8])
+            e["eta"] = long_date([None, *day])
+            e["window"] = f"{clock}{half.lower()}m"
+        e["eta"] = e["eta"] or at.date().isoformat()
+        return e
+    if len(times) == 2:
+        e["window"] = f"{times[0]}–{times[1]}"
+    elif times:
+        e["window"] = f"by {times[0]}"
+    if status == EXCEPTION:
+        e["note"] = said
+    elif status == TODAY:
+        e["eta"] = e["eta"] or at.date().isoformat()
+    return e
 
 
 def parse_fedex(subject, markup, at):
