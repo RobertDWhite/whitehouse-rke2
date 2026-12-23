@@ -9,7 +9,7 @@ separate and unchanged.
 | brain, clean-audio, congress, freshrss, graphiti, jetlog, media, meerkat, nodebyte, obsidian, pages, sdr, tally | HTTP, `https://<name>.internal.white.fm/mcp` through the Envoy gateway (TLS 1.3, X25519MLKEM768) with each server's bearer token |
 | kubernetes | `kubernetes-mcp-server`, ServiceAccount `mcp-gateway` bound to the built-in `view` role (no Secrets), `read_only = true`, core toolset |
 | grafana | `mcp-grafana`, Grafana service account `mcp-gateway` (Viewer) |
-| home-assistant | `ha-mcp` against `https://homeassistant.internal.white.fm` (Hermes's HA token) |
+| home-assistant | `ha-mcp` against `https://homeassistant.internal.white.fm` (the "Hermes Agent" long-lived HA token, copied in before Hermes was removed) |
 | unifi-network | `unifi-network-mcp` 0.23.1 against 10.100.0.1, same permission policy as the Mac |
 | t3-code | T3 Code's MCP over the T3 relay (OAuth), so ZeroClaw can drive T3 threads and agents on request. The one upstream that leaves the house |
 
