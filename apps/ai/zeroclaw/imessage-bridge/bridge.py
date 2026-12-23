@@ -103,12 +103,14 @@ def handle_message(m):
     chat = chats[0]
     chat_guid = chat.get("guid")
     now = time.time()
-    with lock:
-        prune(now)
-        if recent_sends.pop(digest(chat_guid, text), None):
-            return "ignored: own send"
     if not m.get("isFromMe"):
         return "ignored: not from Robert"
+    with lock:
+        prune(now)
+        # Kept (not popped) for REPLY_WINDOW: the note-to-self chat shows each
+        # send twice, and BlueBubbles can report a message again.
+        if digest(chat_guid, text) in recent_sends:
+            return "ignored: own send"
     if not text:
         if m.get("attachments"):
             text = "[Robert sent an attachment over iMessage; the bridge passes text only]"
