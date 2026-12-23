@@ -36,15 +36,16 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # config.toml comes from git (SOPS Secret). Copy it into a writable
-        # config dir on every start, so git stays the source of truth and
-        # ZeroClaw can still write its own files next to it.
+        # The dashboard is the config editor: config.toml on the volume is the
+        # live copy (it also holds the paired browsers). The SOPS Secret only
+        # seeds it on first start; to force git's version back, delete the
+        # live file and restart (README).
         - name: config
           image: busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
           command:
             - sh
             - -c
-            - mkdir -p /zeroclaw-data/config /zeroclaw-data/data && install -m 0600 /config-src/config.toml /zeroclaw-data/config/config.toml
+            - mkdir -p /zeroclaw-data/config /zeroclaw-data/data && [ -s /zeroclaw-data/config/config.toml ] || install -m 0600 /config-src/config.toml /zeroclaw-data/config/config.toml
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

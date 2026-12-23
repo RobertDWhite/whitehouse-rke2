@@ -4,6 +4,7 @@
 #   - Synapse (matrix:8008), admitted by platform/policy/network-policies/matrix.yaml
 #   - jetlog-mcp and tally-mcp (:8080), admitted in their own namespaces
 #   - mcp-gateway (:8080), the in-cluster mcpproxy with every self-hosted MCP server
+#   - Speaches (riffado:8000) and Kokoro (kokoro:8880) for speech in and out
 #   - the Envoy gateway (:10443) for https://matrix.white.fm, where the Matrix
 #     SDK lands after Synapse's well-known; still inside the house
 # Every hop is inside the Linkerd mesh (mTLS with the hybrid PQ key exchange).
@@ -80,6 +81,27 @@ spec:
               app: tally-mcp
       ports:
         - port: 8080
+          protocol: TCP
+    # Voice: Speaches (Whisper) for voice messages in, Kokoro for spoken replies.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: riffado
+          podSelector:
+            matchLabels:
+              app: speaches
+      ports:
+        - port: 8000
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kokoro
+          podSelector:
+            matchLabels:
+              app: kokoro
+      ports:
+        - port: 8880
           protocol: TCP
     # In-cluster MCP gateway (apps/ai/mcp-gateway): all self-hosted tools.
     - to:

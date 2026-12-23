@@ -4,7 +4,8 @@
 #     servers, Home Assistant and Grafana (TLS with X25519MLKEM768)
 #   - the Kubernetes API servers (:6443) for kubernetes-mcp-server (read-only)
 #   - the UniFi gateway 10.100.0.1:443 for unifi-network-mcp
-# 51-egress-lockdown.yaml adds a Linkerd deny for anything outside the cluster.
+#   - the internet on 443 only, which 51-egress-lockdown.yaml narrows to the
+#     T3 Code relay (the t3-code upstream) and denies everywhere else
 # Linkerd siblings (-l5d) live in platform/networking/linkerd-mesh/netpol/.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -80,5 +81,16 @@ spec:
         - {port: 6443, protocol: TCP}
     - to:
         - ipBlock: {cidr: 10.100.0.1/32}
+      ports:
+        - {port: 443, protocol: TCP}
+    # Internet, HTTPS only; Linkerd (51-egress-lockdown.yaml) allows only the T3 relay.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 172.16.0.0/12
+              - 192.168.0.0/16
       ports:
         - {port: 443, protocol: TCP}

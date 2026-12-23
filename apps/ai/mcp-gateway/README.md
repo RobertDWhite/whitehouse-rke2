@@ -11,6 +11,7 @@ separate and unchanged.
 | grafana | `mcp-grafana`, Grafana service account `mcp-gateway` (Viewer) |
 | home-assistant | `ha-mcp` against `https://homeassistant.internal.white.fm` (Hermes's HA token) |
 | unifi-network | `unifi-network-mcp` 0.23.1 against 10.100.0.1, same permission policy as the Mac |
+| t3-code | T3 Code's MCP over the T3 relay (OAuth), so ZeroClaw can drive T3 threads and agents on request. The one upstream that leaves the house |
 
 Left out on purpose: googlenews and gsc (they query Google), every SaaS
 upstream (GitHub, Outlook, gmail-solus, Stripe, Square, LinkedIn, Ingram Micro,
@@ -23,8 +24,9 @@ Mosyle, Flashquotes), and the Mac-only ones (homekit, infra, cua-driver).
   update checks off (config and environment). Code execution, Docker isolation,
   registries, server add/remove and prompts are off.
 - Default-deny NetworkPolicy. In: ZeroClaw only. Out: kube-dns, the Envoy
-  pods (:10443), the API servers (:6443), the UniFi gateway (:443).
-  `51-egress-lockdown.yaml` is a Linkerd `EgressNetwork` deny with no exceptions.
+  pods (:10443), the API servers (:6443), the UniFi gateway (:443), and the
+  internet on 443. `51-egress-lockdown.yaml` is a Linkerd `EgressNetwork` deny
+  whose only exception is a TLSRoute for the T3 relay hostname (as in Hermes).
 - State on a `longhorn-encrypted` (LUKS) volume. Tokens in the SOPS Secret
   `mcp-gateway-secrets`, mounted at `/run/secrets/mcp` and referenced from
   `mcp_config.json` as `${file:...}`, so the config itself is plain text in git.
@@ -47,3 +49,17 @@ kubectl -n mcp-gateway exec deploy/mcp-gateway -c mcpproxy -- \
 
 ZeroClaw's lives in `apps/ai/zeroclaw/10-config.sops.yaml`. Credentials expire
 after at most 365 days; rotate with `mcpproxy client rotate <id>`.
+
+## T3 sign-in
+
+T3's OAuth server issues only authorization-code tokens (no refresh), valid 30
+days. The token is stored encrypted (`oauth-key` in the Secret). To sign in or
+renew, forward the pinned callback port and start the login in the pod:
+
+```sh
+kubectl -n mcp-gateway port-forward deploy/mcp-gateway 18761:18761 &
+kubectl -n mcp-gateway exec -it deploy/mcp-gateway -c mcpproxy -- \
+  mcpproxy auth login --server t3-code -c /data/state/mcp_config.json -d /data/state
+```
+
+Open the printed URL on the machine running the port-forward and approve.

@@ -30,13 +30,17 @@ servers. Upstream: <https://github.com/zeroclaw-labs/zeroclaw> (Apache-2.0).
 
 ## Config
 
-`10-config.sops.yaml` holds `config.toml`. An init container copies it into
-`/zeroclaw-data/config` on every start, so git is the source of truth; edits made
-through the dashboard or `zeroclaw config set` are lost on restart. The Secret
-carries `needs-hash`, so a config change rolls the pod.
+Edit config in the dashboard and press **Reload daemon** (`allow_remote_admin`
+is on; only paired browsers can do it). The live `config.toml` lives on the
+encrypted volume and survives restarts; it also holds the paired browsers.
+
+`10-config.sops.yaml` is the seed and the backup: an init container copies it in
+only when no live config exists. After meaningful dashboard changes, ask for
+them to be exported back to git. To reset to git's version:
 
 ```sh
-sops apps/ai/zeroclaw/10-config.sops.yaml
+# from a debug container sharing the pod's process namespace (uid 65534)
+rm /proc/1/root/zeroclaw-data/config/config.toml   # then restart the pod
 ```
 
 - Agent `assistant`, risk level `supervised`: medium-risk tool calls ask for
@@ -44,10 +48,13 @@ sops apps/ai/zeroclaw/10-config.sops.yaml
   calculator are pre-approved.
 - Who may talk to it: peer group `owner` = `@robert:white.fm` only. With
   `allowed_rooms = []` it accepts room invites from that account only.
-- MCP: `jetlog` and `tally`, granted through bundle `home`. To add another
-  internal MCP server: add `[[mcp.servers]]` + the bundle entry here, an egress
-  rule in `50-networkpolicy.yaml`, an `allow-zeroclaw` ingress rule in the
-  server's namespace, and regenerate the `-l5d` siblings for both namespaces.
+- MCP: one server, `gateway` (the in-cluster mcpproxy in `apps/ai/mcp-gateway`,
+  credential `zeroclaw`, header `X-API-Key`), granted through bundle `home`. New
+  tools are added to the gateway, not here. Read-only gateway calls
+  (`retrieve_tools`, `describe_tool`, `read_cache`, `call_tool_read`) are
+  pre-approved; `call_tool_write`/`call_tool_destructive` ask in the chat.
+- Voice: speech-to-text on Speaches (Whisper large-v3-turbo, GB10) and
+  text-to-speech on Kokoro (`af_heart`), both in-mesh.
 
 ## Matrix
 
