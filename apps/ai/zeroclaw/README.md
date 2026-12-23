@@ -46,8 +46,10 @@ rm /proc/1/root/zeroclaw-data/config/config.toml   # then restart the pod
 - Agent `assistant`, risk level `supervised`: medium-risk tool calls ask for
   approval in the chat, high-risk ones are blocked. Only memory and the
   calculator are pre-approved.
-- Who may talk to it: peer group `owner` = `@robert:white.fm` only. With
-  `allowed_rooms = []` it accepts room invites from that account only.
+- Who may talk to it: peer group `owner` = `@robert:white.fm` only.
+- Rooms: `allowed_rooms` lists the four rooms Hermes was in (Scheduling, Hermes,
+  the direct room with Hermes, Hermes Media). Other rooms are ignored; to add
+  one, add its canonical ID (Element: Room settings, Advanced) and invite the bot.
 - MCP: one server, `gateway` (the in-cluster mcpproxy in `apps/ai/mcp-gateway`,
   credential `zeroclaw`, header `X-API-Key`), granted through bundle `home`. New
   tools are added to the gateway, not here. Read-only gateway calls
