@@ -1,0 +1,84 @@
+# Default-deny, no internet. In: ZeroClaw only. Out:
+#   - kube-dns
+#   - the Envoy gateway (:10443) for the self-hosted *.internal.white.fm MCP
+#     servers, Home Assistant and Grafana (TLS with X25519MLKEM768)
+#   - the Kubernetes API servers (:6443) for kubernetes-mcp-server (read-only)
+#   - the UniFi gateway 10.100.0.1:443 for unifi-network-mcp
+# 51-egress-lockdown.yaml adds a Linkerd deny for anything outside the cluster.
+# Linkerd siblings (-l5d) live in platform/networking/linkerd-mesh/netpol/.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: mcp-gateway
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-zeroclaw
+  namespace: mcp-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app: mcp-gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: zeroclaw
+          podSelector:
+            matchLabels:
+              app: zeroclaw
+      ports:
+        - port: 8080
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-local-services
+  namespace: mcp-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app: mcp-gateway
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              gateway.envoyproxy.io/owning-gateway-name: main
+      ports:
+        - {port: 10443, protocol: TCP}
+    - to:
+        - ipBlock: {cidr: 10.99.5.10/32}
+        - ipBlock: {cidr: 10.99.5.11/32}
+        - ipBlock: {cidr: 10.99.5.14/32}
+      ports:
+        - {port: 6443, protocol: TCP}
+    - to:
+        - ipBlock: {cidr: 10.100.0.1/32}
+      ports:
+        - {port: 443, protocol: TCP}

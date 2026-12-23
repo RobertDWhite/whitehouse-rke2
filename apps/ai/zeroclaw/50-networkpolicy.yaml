@@ -3,6 +3,7 @@
 #   - qwen-router (qwen-flash:8000), the local Qwen4 endpoint
 #   - Synapse (matrix:8008), admitted by platform/policy/network-policies/matrix.yaml
 #   - jetlog-mcp and tally-mcp (:8080), admitted in their own namespaces
+#   - mcp-gateway (:8080), the in-cluster mcpproxy with every self-hosted MCP server
 #   - the Envoy gateway (:10443) for https://matrix.white.fm, where the Matrix
 #     SDK lands after Synapse's well-known; still inside the house
 # Every hop is inside the Linkerd mesh (mTLS with the hybrid PQ key exchange).
@@ -77,6 +78,17 @@ spec:
           podSelector:
             matchLabels:
               app: tally-mcp
+      ports:
+        - port: 8080
+          protocol: TCP
+    # In-cluster MCP gateway (apps/ai/mcp-gateway): all self-hosted tools.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: mcp-gateway
+          podSelector:
+            matchLabels:
+              app: mcp-gateway
       ports:
         - port: 8080
           protocol: TCP
