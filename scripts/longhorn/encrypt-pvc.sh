@@ -15,6 +15,7 @@
 #
 # After it finishes, set storageClassName: longhorn-encrypted in the PVC manifest.
 # StatefulSet volumeClaimTemplates are immutable and can stay as they are.
+# COPY_MINUTES (default 30) limits the copy; raise it for volumes with many small files.
 set -Eeuo pipefail # -E: the ERR trap must also fire inside k()
 ns=$1 pvc=$2 app=$3; shift 3
 # Retry for up to 10 minutes when the API can't be reached at all (nothing was sent, so
@@ -146,8 +147,10 @@ spec:
               chown --reference=/old /new; chmod --reference=/old /new; sync
               # Owner, mode, size, link target of everything, and a checksum of every file.
               list() { cd "\$1"; find . -path ./lost+found -prune -o ! -type d -printf '%p|%y|%u|%g|%m|%s|%l\n' -o -printf '%p|d|%u|%g|%m\n' | LC_ALL=C sort
-                find . -path ./lost+found -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum; }
-              list /old >/tmp/a; list /new >/tmp/b
+                mkdir "\$2.d"; find . -path ./lost+found -prune -o -type f -print0 | xargs -0r -n 200 -P 8 sh -c 'd=\$1; shift; sha256sum -- "\$@" >"\$(mktemp "\$d/XXXXXXXX")"' sh "\$2.d"
+                find "\$2.d" -type f -exec cat {} + | LC_ALL=C sort; }
+              list /old /tmp/a >/tmp/a & pa=\$!; list /new /tmp/b >/tmp/b & pb=\$!; wait \$pa; wait \$pb
+              [ "\$(cd /old; find . -path ./lost+found -prune -o -type f -printf x | wc -c)" = "\$(find /tmp/a.d -type f -exec cat {} + | wc -l)" ] || { echo "not every file was hashed"; exit 1; }
               cmp /tmp/a /tmp/b || { echo DIFFERENCES; diff /tmp/a /tmp/b | head -20; exit 1; }
               echo "verified files=\$(find /new -type f | wc -l) bytes=\$(du -sk /new | cut -f1)K"
           volumeMounts: [{name: old, mountPath: /old, readOnly: true}, {name: new, mountPath: /new}]
@@ -161,7 +164,7 @@ for _ in $(seq 80); do
   [ -n "$started" ] && break; sleep 3
 done
 [ -n "$started" ] || { say "copy pod did not start in 4 minutes"; k -n "$ns" delete job "$job" >/dev/null; false; }
-for _ in $(seq 360); do
+for _ in $(seq $((${COPY_MINUTES:-30} * 12))); do
   s=$(k -n "$ns" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}')
   case $s in 1/*) break ;; */1) k -n "$ns" logs "job/$job" --tail=20; false ;; esac; sleep 5
 done
