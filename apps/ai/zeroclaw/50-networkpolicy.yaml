@@ -6,6 +6,7 @@
 #   - jetlog-mcp and tally-mcp (:8080), admitted in their own namespaces
 #   - mcp-gateway (:8080), the in-cluster mcpproxy with every self-hosted MCP server
 #   - Speaches (riffado:8000) and Kokoro (kokoro:8880) for speech in and out
+#   - the Qwen3 embeddings service (graph/embeddings :8080) for memory search
 #   - the Envoy gateway (:10443) for https://matrix.white.fm, where the Matrix
 #     SDK lands after Synapse's well-known; still inside the house
 # Every hop is inside the Linkerd mesh (mTLS with the hybrid PQ key exchange).
@@ -115,6 +116,17 @@ spec:
               app: kokoro
       ports:
         - port: 8880
+          protocol: TCP
+    # Local embeddings (apps/ai/graph, TEI Qwen3-Embedding-0.6B) for memory search.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: graph
+          podSelector:
+            matchLabels:
+              app: embeddings
+      ports:
+        - port: 8080
           protocol: TCP
     # In-cluster MCP gateway (apps/ai/mcp-gateway): all self-hosted tools.
     - to:

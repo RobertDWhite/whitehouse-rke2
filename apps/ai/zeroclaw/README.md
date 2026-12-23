@@ -57,6 +57,16 @@ rm /proc/1/root/zeroclaw-data/config/config.toml   # then restart the pod
   pre-approved; `call_tool_write`/`call_tool_destructive` ask in the chat.
 - Voice: speech-to-text on Speaches (Whisper large-v3-turbo, GB10) and
   text-to-speech on Kokoro (`af_heart`), both in-mesh.
+- Memory: SQLite on the volume, recalled by keyword plus meaning. Embeddings
+  come from the Qwen3 embedder in `apps/ai/graph` (TEI, 1024 dims).
+- Personality and skills: copied from Hermes on 2026-12-23. `SOUL.md`,
+  `IDENTITY.md`, `USER.md`, `MEMORY.md` and `TOOLS.md` are in
+  `/zeroclaw-data/config/agents/assistant/workspace/`. Hermes's six home skills
+  (jetlog-flights, media-arr-stack, manual-media-file-triage,
+  synology-diagnostic, k8s-network-diagnostics, k8s-database-major-upgrades) are
+  in the `home` skill bundle at `/zeroclaw-data/config/shared/skills/home/`.
+  These files live only on the volume. Edit them in the dashboard
+  (Personality) or from a debug container.
 
 ## Matrix
 
