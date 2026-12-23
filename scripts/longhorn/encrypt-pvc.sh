@@ -164,7 +164,8 @@ detached "$newpv" "$newpv"; detached "$oldpv" "$vol"
 for r in "${reps[@]}"; do case $r in cronjob/*) continue ;; esac
   [ "$(getw "${r%%=*}")" = 0 ] || { say "${r%%=*} was scaled up during the copy"; false; }; done
 
-# Swap. Both PVs are Retain from here on.
+# Swap (the claim is created, not applied: a last-applied volumeName makes Argo try to
+# remove it). Both PVs are Retain from here on.
 k patch pv "$oldpv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' >/dev/null
 [ "$(k get pv "$newpv" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')" = Retain ]
 [ "$(k get pv "$oldpv" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')" = Retain ]
@@ -177,7 +178,7 @@ done_pods=$(k -n "$ns" get pods -o json | jq -r --arg c "$pvc" '.items[]|select(
 kubectl -n "$ns" delete pvc "$new" "$pvc" --wait=true --timeout=120s >/dev/null
 [ -z "${TEST_FAIL_SWAP:-}" ]
 k patch pv "$newpv" --type=json -p '[{"op":"remove","path":"/spec/claimRef"}]' >/dev/null
-jq --arg v "$newpv" '{apiVersion,kind,metadata:{name:.metadata.name,namespace:.metadata.namespace,labels:.metadata.labels,annotations:((.metadata.annotations//{})|with_entries(select(.key|test("^(pv.kubernetes.io|volume.|kubectl.)")|not)))},spec:{accessModes:.spec.accessModes,resources:.spec.resources,storageClassName:"longhorn-encrypted",volumeName:$v}}' <<<"$j" | k apply -f - >/dev/null
+jq --arg v "$newpv" '{apiVersion,kind,metadata:{name:.metadata.name,namespace:.metadata.namespace,labels:.metadata.labels,annotations:((.metadata.annotations//{})|with_entries(select(.key|test("^(pv.kubernetes.io|volume.|kubectl.)")|not)))},spec:{accessModes:.spec.accessModes,resources:.spec.resources,storageClassName:"longhorn-encrypted",volumeName:$v}}' <<<"$j" | k create -f - >/dev/null
 for _ in $(seq 30); do [ "$(k -n "$ns" get pvc "$pvc" -o jsonpath='{.status.phase}')" = Bound ] && break; sleep 2; done
 [ "$(k -n "$ns" get pvc "$pvc" -o jsonpath='{.status.phase}')" = Bound ]
 trap - ERR
