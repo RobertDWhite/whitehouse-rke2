@@ -1,8 +1,9 @@
 """iMessage <-> ZeroClaw bridge.
 
-BlueBubbles (on the Mac mini, signed into Robert's own iMessage account) posts
-every new message to POST /bluebubbles?token=... . The bridge decides which ones
-ZeroClaw may see and forwards them, HMAC-signed, to ZeroClaw's webhook channel.
+BlueBubbles runs on the Mac mini, signed into Robert's own iMessage account. It
+refuses to send webhooks to LAN addresses, so the bridge polls its message API
+every POLL_SECONDS instead, decides which messages ZeroClaw may see and forwards
+them, HMAC-signed, to ZeroClaw's webhook channel.
 ZeroClaw posts its replies to POST /send, and the bridge sends them through the
 BlueBubbles REST API.
 
@@ -38,11 +39,10 @@ def secret(name):
 
 BB_URL = os.environ["BLUEBUBBLES_URL"].rstrip("/")
 BB_PASSWORD = secret("bluebubbles-password")
-INBOUND_TOKEN = secret("inbound-token")        # BlueBubbles -> bridge (query param)
 SEND_TOKEN = secret("send-token")              # ZeroClaw -> bridge (Authorization)
 WEBHOOK_SECRET = secret("webhook-secret")      # bridge -> ZeroClaw (HMAC)
 ZC_URL = os.environ["ZEROCLAW_WEBHOOK_URL"]
-CALLBACK_URL = os.environ["CALLBACK_URL"]      # what BlueBubbles should call (no token)
+POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "3"))
 # Robert's own iMessage addresses (comma-separated; in the Secret, as the repo is public).
 SELF_HANDLES = {h.strip().lower() for h in secret("self-handles").split(",") if h.strip()}
 TRIGGER = re.compile(r"^\s*zc\b[\s:,.-]*", re.IGNORECASE)
@@ -95,10 +95,7 @@ def forward(chat_guid, text):
         return r.status
 
 
-def handle_bluebubbles(payload):
-    if payload.get("type") != "new-message":
-        return "ignored: type"
-    m = payload.get("data") or {}
+def handle_message(m):
     text = (m.get("text") or "").strip()
     chats = m.get("chats") or []
     if not chats:
@@ -176,45 +173,49 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self.reply(400, "bad json")
         try:
-            if url.path == "/bluebubbles":
-                token = urllib.parse.parse_qs(url.query).get("token", [""])[0]
-                if not hmac.compare_digest(token, INBOUND_TOKEN):
-                    return self.reply(401, "unauthorized")
-                result = handle_bluebubbles(payload)
-                log("bluebubbles:", result)
-                return self.reply(200, result)
             if url.path == "/send":
                 if not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {SEND_TOKEN}"):
                     return self.reply(401, "unauthorized")
                 code, result = handle_send(payload)
                 log("send:", code, result)
                 return self.reply(code, result)
-        except Exception as e:  # keep the bridge up; BlueBubbles retries nothing
+        except Exception as e:  # keep the bridge up
             log("error:", type(e).__name__, str(e).replace(BB_PASSWORD, "***")[:200])
             return self.reply(502, "upstream error")
         self.reply(404, "not found")
 
 
-def register_loop():
-    # Keep exactly one BlueBubbles webhook pointing here (BlueBubbles forgets
-    # webhooks now and then, and the Mac mini goes to sleep).
-    want = f"{CALLBACK_URL}?token={INBOUND_TOKEN}"
+def poll_loop():
+    # Start from "now": never replay old history into ZeroClaw.
+    after = int(time.time() * 1000)
+    seen = {}
     while True:
         try:
-            hooks = bb("GET", "/api/v1/webhook").get("data") or []
-            mine = [h for h in hooks if (h.get("url") or "").startswith(CALLBACK_URL)]
-            if not any(h.get("url") == want for h in mine):
-                for h in mine:
-                    bb("DELETE", f"/api/v1/webhook/{h['id']}")
-                bb("POST", "/api/v1/webhook", {"url": want, "events": ["new-message"]})
-                log("registered BlueBubbles webhook")
+            msgs = bb("POST", "/api/v1/message/query", {
+                "after": after, "sort": "ASC", "limit": 100,
+                "with": ["chat", "attachment"]}).get("data") or []
+            for m in msgs:
+                guid = m.get("guid")
+                after = max(after, int(m.get("dateCreated") or 0))
+                if not guid or guid in seen:
+                    continue
+                seen[guid] = time.time()
+                try:
+                    result = handle_message(m)
+                except Exception as e:
+                    result = f"error {type(e).__name__}"
+                if not result.startswith("ignored: not from Robert"):
+                    log("message:", result)
+            for g in [g for g, t in seen.items() if time.time() - t > 3600]:
+                del seen[g]
         except Exception as e:
-            log("register failed:", type(e).__name__, str(e).replace(BB_PASSWORD, "***")[:200])
-        time.sleep(600)
+            log("poll failed:", type(e).__name__, str(e).replace(BB_PASSWORD, "***")[:200])
+            time.sleep(10)
+        time.sleep(POLL_SECONDS)
 
 
 if __name__ == "__main__":
-    threading.Thread(target=register_loop, daemon=True).start()
+    threading.Thread(target=poll_loop, daemon=True).start()
     port = int(os.environ.get("PORT", "8080"))
     log(f"listening on :{port}, self handles: {len(SELF_HANDLES)}")
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

@@ -41,9 +41,9 @@ spec:
               value: http://bluebubbles.internal.white.fm:1234
             - name: ZEROCLAW_WEBHOOK_URL
               value: http://zeroclaw.zeroclaw.svc.cluster.local:8091/imessage
-            # The address BlueBubbles calls back (this Service's LAN IP).
-            - name: CALLBACK_URL
-              value: http://10.99.5.130:8080/bluebubbles
+            # BlueBubbles refuses webhooks to LAN addresses, so the bridge polls.
+            - name: POLL_SECONDS
+              value: "3"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -81,17 +81,13 @@ spec:
             secretName: imessage-bridge
             defaultMode: 0444
 ---
-# LAN address for BlueBubbles callbacks; ZeroClaw uses the same Service in-cluster.
-# externalTrafficPolicy Local keeps the Mac mini's source IP for the NetworkPolicy.
+# In-cluster only: ZeroClaw posts its replies here.
 apiVersion: v1
 kind: Service
 metadata:
   name: imessage-bridge
   namespace: zeroclaw
 spec:
-  type: LoadBalancer
-  loadBalancerIP: 10.99.5.130
-  externalTrafficPolicy: Local
   selector:
     app: imessage-bridge
   ports:
