@@ -1,0 +1,91 @@
+# ZeroClaw
+
+Local-only personal agent, on trial as the Hermes replacement. Matrix bot
+`@zeroclaw:white.fm`, model Qwen4 via `qwen-router`, tools from the internal MCP
+servers. Upstream: <https://github.com/zeroclaw-labs/zeroclaw> (Apache-2.0).
+
+## Data sovereignty
+
+- **No cloud anywhere.** The image is compiled here from a pinned upstream commit
+  with only the agent runtime, the Matrix channel, the gateway and Prometheus
+  metrics (`images/zeroclaw/build.sh`). The SaaS tools (Composio, Google
+  Workspace, Microsoft 365, Jira, Notion, LinkedIn), the coding-CLI bridges and
+  every other chat channel are not in the binary.
+- **No internet path.** `50-networkpolicy.yaml` is default-deny (ingress only
+  from the Envoy gateway, for the dashboard) with egress only
+  to kube-dns, `qwen-router:8000`, Synapse `:8008` and the jetlog/tally MCP
+  servers `:8080`. `51-egress-lockdown.yaml` adds a Linkerd `EgressNetwork` deny
+  for anything outside the cluster, with no exceptions (Hermes keeps one for the
+  T3 relay; this does not).
+- **In-mesh, post-quantum.** The namespace is Linkerd-meshed; every hop above is
+  pod-to-pod mTLS with the hybrid ML-KEM key exchange. The MCP servers and
+  Synapse are reached by their Service names, never through the gateway.
+- **Encrypted at rest.** All state (memory, history, Matrix crypto store and
+  session, workspaces) lives on `zeroclaw-data`, a LUKS Longhorn volume
+  (`platform/storage/storage/zeroclaw`, aes-xts-plain64, 512-bit key, argon2id).
+  Velero skips the volume; Longhorn backups carry it encrypted.
+- **Secrets in git are SOPS-wrapped** to the hybrid PQ age recipient:
+  `10-config.sops.yaml` (the whole `config.toml`: Matrix password, MCP tokens)
+  and the volume key.
+
+## Config
+
+`10-config.sops.yaml` holds `config.toml`. An init container copies it into
+`/zeroclaw-data/config` on every start, so git is the source of truth; edits made
+through the dashboard or `zeroclaw config set` are lost on restart. The Secret
+carries `needs-hash`, so a config change rolls the pod.
+
+```sh
+sops apps/ai/zeroclaw/10-config.sops.yaml
+```
+
+- Agent `assistant`, risk level `supervised`: medium-risk tool calls ask for
+  approval in the chat, high-risk ones are blocked. Only memory and the
+  calculator are pre-approved.
+- Who may talk to it: peer group `owner` = `@robert:white.fm` only. With
+  `allowed_rooms = []` it accepts room invites from that account only.
+- MCP: `jetlog` and `tally`, granted through bundle `home`. To add another
+  internal MCP server: add `[[mcp.servers]]` + the bundle entry here, an egress
+  rule in `50-networkpolicy.yaml`, an `allow-zeroclaw` ingress rule in the
+  server's namespace, and regenerate the `-l5d` siblings for both namespaces.
+
+## Matrix
+
+The account was registered with `register_new_matrix_user` (no admin). ZeroClaw
+logs in with the password and keeps its device and crypto store on the encrypted
+volume. To use it, invite `@zeroclaw:white.fm` to a room from `@robert:white.fm`.
+
+For encrypted rooms, either:
+
+- cross-sign its device with `apps/social/matrix-stack/bots/cross-sign-bot.sh
+  @zeroclaw:white.fm --reset` after the first start, or
+- give it a recovery key (log into the bot in Element once, Settings → Security
+  → Secure Backup → generate, then set `recovery_key` in `[channels.matrix.home]`).
+  It then restores room keys and cross-signing on its own after any state loss.
+
+## Dashboard
+
+<https://zeroclaw.internal.white.fm> (internal gateway only, `53-httproute-internal.yaml`).
+There is no SSO in front: the gateway requires device pairing, so a new browser
+needs the one-time pairing code from the log:
+
+```sh
+kubectl -n zeroclaw logs deploy/zeroclaw -c zeroclaw | grep -i pair
+```
+
+Config edits made in the dashboard do not survive a restart (see Config above).
+
+## Checking that nothing leaves
+
+Any attempt to reach the internet hits the `EgressNetwork` deny in the proxy
+before the NetworkPolicy drops it, so it shows up in the proxy's metrics:
+
+```sh
+linkerd diagnostics proxy-metrics -n zeroclaw deploy/zeroclaw | grep -i egressnetwork
+```
+
+## Upgrading
+
+Bump `VERSION`/`COMMIT` in `images/zeroclaw/build.sh`, read the upstream
+changelog for new default features or outbound calls, rebuild, and pin the new
+tag and digest in `kustomization.yaml`.

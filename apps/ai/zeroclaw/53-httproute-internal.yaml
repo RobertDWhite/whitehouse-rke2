@@ -1,0 +1,18 @@
+# Dashboard on the internal gateway only. No SSO in front: the gateway's own
+# device pairing (require_pairing) authenticates each browser. See README.md.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: zeroclaw-internal
+  namespace: zeroclaw
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-zeroclaw-internal
+  hostnames:
+    - zeroclaw.internal.white.fm
+  rules:
+    - backendRefs:
+        - name: zeroclaw
+          port: 42617
