@@ -38,6 +38,8 @@ port follows `proxy.defaultInboundPolicy` in the control plane values.
 - `own-tls-ports.yaml`: admission webhooks and HTTPS ports that carry their own TLS.
 - `kubelet-ports.yaml`: health checks the proxy does not recognise as probes, such as
   one that follows a redirect. Only mesh identities and node addresses are allowed.
+  Prometheus is here too, for queries through the API server's service proxy. Other
+  apps refuse that route, so use `kubectl port-forward` for them.
 - `authentication.yaml`: the node addresses. Add both addresses of a new node.
 
 When you add a LoadBalancer or an admission webhook, add its port here.

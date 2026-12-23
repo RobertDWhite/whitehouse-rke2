@@ -395,3 +395,49 @@ spec:
       kind: NetworkAuthentication
       name: cluster-nodes
       namespace: linkerd
+---
+# Not a health check: queries sent through the API server's service proxy
+# (kubectl get --raw .../services/prometheus:9090/proxy/...) arrive from a node address.
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: prometheus-http
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app: prometheus
+  port: 9090
+  accessPolicy: deny
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: prometheus-http-any-meshed
+  namespace: observability
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: prometheus-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: prometheus-http-cluster-nodes
+  namespace: observability
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: prometheus-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
