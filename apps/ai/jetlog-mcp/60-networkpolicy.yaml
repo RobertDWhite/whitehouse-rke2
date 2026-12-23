@@ -27,3 +27,27 @@ spec:
       ports:
         - port: 8080
           protocol: TCP
+---
+# ZeroClaw (apps/ai/zeroclaw) calls the MCP server in-mesh, not via the gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-zeroclaw
+  namespace: jetlog-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app: jetlog-mcp
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: zeroclaw
+          podSelector:
+            matchLabels:
+              app: zeroclaw
+      ports:
+        - port: 8080
+          protocol: TCP

@@ -227,3 +227,25 @@ spec:
               app: tally
       ports:
         - {protocol: TCP, port: 9000}
+---
+# ZeroClaw bot (@zeroclaw:white.fm) → Synapse client API, in-mesh
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-zeroclaw-synapse
+  namespace: matrix
+spec:
+  podSelector:
+    matchLabels:
+      app: synapse
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: zeroclaw
+          podSelector:
+            matchLabels:
+              app: zeroclaw
+      ports:
+        - {protocol: TCP, port: 8008}

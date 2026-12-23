@@ -1,0 +1,80 @@
+# Default-deny, no internet. The pod may reach only:
+#   - cluster DNS
+#   - qwen-router (qwen-flash:8000), the local Qwen4 endpoint
+#   - Synapse (matrix:8008), admitted by platform/policy/network-policies/matrix.yaml
+#   - jetlog-mcp and tally-mcp (:8080), admitted in their own namespaces
+# Every hop is inside the Linkerd mesh (mTLS with the hybrid PQ key exchange).
+# 51-egress-lockdown.yaml adds a Linkerd deny for anything outside the cluster.
+# Linkerd siblings (-l5d) live in platform/networking/linkerd-mesh/netpol/.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: zeroclaw
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-local-services
+  namespace: zeroclaw
+spec:
+  podSelector:
+    matchLabels:
+      app: zeroclaw
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: qwen-flash
+          podSelector:
+            matchLabels:
+              app: qwen-router
+      ports:
+        - port: 8000
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: matrix
+          podSelector:
+            matchLabels:
+              app: synapse
+      ports:
+        - port: 8008
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: jetlog-mcp
+          podSelector:
+            matchLabels:
+              app: jetlog-mcp
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tally-mcp
+          podSelector:
+            matchLabels:
+              app: tally-mcp
+      ports:
+        - port: 8080
+          protocol: TCP
