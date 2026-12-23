@@ -82,10 +82,11 @@ restore() {
 trap 'say "FAILED before the swap: original claim and volume untouched, starting the app again"; restore' ERR
 [ "$app" = - ] || k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
 # The pause does not stop a sync that was already queued (a push to main right before
-# this restarts the app mid-copy). Wait until no operation has run for 20 seconds.
-idle=0
+# this restarts the app mid-copy). Wait until the first app has been idle for 20 s.
+idle=0 tries=0
 while [ "$app" != - ] && [ $idle -lt 4 ]; do
-  busy=$(for a in ${app//,/ }; do k -n argocd get application "$a" -o json; done | jq -s '[.[]|select(.operation or .status.operationState.phase=="Running")]|length')
+  [ $((tries+=1)) -le 60 ] || { say "Argo app ${app%%,*} is still syncing after 5 minutes"; false; }
+  busy=$(k -n argocd get application "${app%%,*}" -o json | jq 'if .operation or .status.operationState.phase=="Running" then 1 else 0 end')
   if [ "$busy" = 0 ]; then idle=$((idle+1)); else idle=0; fi; sleep 5
 done
 for w in "$@"; do
