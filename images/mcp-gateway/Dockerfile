@@ -1,7 +1,7 @@
 # mcp-gateway: mcpproxy plus the stdio MCP servers it runs, everything pinned and
 # checksum-verified at build time, so the running pod never downloads packages.
 # Upstreams that are already HTTP services in the cluster are not in the image.
-ARG PYTHON=python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
+ARG PYTHON=python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 FROM ${PYTHON} AS fetch
 ARG MCPPROXY_VERSION=0.77.0
