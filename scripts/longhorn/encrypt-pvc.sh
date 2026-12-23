@@ -144,7 +144,10 @@ spec:
             - |
               find /new -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} + # leftovers of a failed try
               cd /old; find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec cp -a -t /new {} +
-              chown --reference=/old /new; chmod --reference=/old /new; sync
+              chown --reference=/old /new; chmod --reference=/old /new
+              # A new filesystem's lost+found is root-only, which fails backups that run as the app user.
+              if [ -d /old/lost+found ]; then chown --reference=/old/lost+found /new/lost+found; chmod --reference=/old/lost+found /new/lost+found
+              else rmdir /new/lost+found; fi; sync
               # Owner, mode, size, link target of everything, and a checksum of every file.
               list() { cd "\$1"; find . -path ./lost+found -prune -o ! -type d -printf '%p|%y|%u|%g|%m|%s|%l\n' -o -printf '%p|d|%u|%g|%m\n' | LC_ALL=C sort
                 mkdir "\$2.d"; find . -path ./lost+found -prune -o -type f -print0 | xargs -0r -n 200 -P 8 sh -c 'd=\$1; shift; sha256sum -- "\$@" >"\$(mktemp "\$d/XXXXXXXX")"' sh "\$2.d"
