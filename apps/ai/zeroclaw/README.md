@@ -11,7 +11,8 @@ servers. Upstream: <https://github.com/zeroclaw-labs/zeroclaw> (Apache-2.0).
   metrics (`images/zeroclaw/build.sh`). The SaaS tools (Composio, Google
   Workspace, Microsoft 365, Jira, Notion, LinkedIn), the coding-CLI bridges and
   every other chat channel are not in the binary.
-- **No internet path.** `50-networkpolicy.yaml` is default-deny with egress only
+- **No internet path.** `50-networkpolicy.yaml` is default-deny (ingress only
+  from the Envoy gateway, for the dashboard) with egress only
   to kube-dns, `qwen-router:8000`, Synapse `:8008` and the jetlog/tally MCP
   servers `:8080`. `51-egress-lockdown.yaml` adds a Linkerd `EgressNetwork` deny
   for anything outside the cluster, with no exceptions (Hermes keeps one for the
@@ -64,12 +65,15 @@ For encrypted rooms, either:
 
 ## Dashboard
 
-No HTTPRoute. Port-forward and pair:
+<https://zeroclaw.internal.white.fm> (internal gateway only, `53-httproute-internal.yaml`).
+There is no SSO in front: the gateway requires device pairing, so a new browser
+needs the one-time pairing code from the log:
 
 ```sh
-kubectl -n zeroclaw port-forward svc/zeroclaw 42617
-kubectl -n zeroclaw logs deploy/zeroclaw | grep -i pair   # one-time pairing code
+kubectl -n zeroclaw logs deploy/zeroclaw -c zeroclaw | grep -i pair
 ```
+
+Config edits made in the dashboard do not survive a restart (see Config above).
 
 ## Checking that nothing leaves
 

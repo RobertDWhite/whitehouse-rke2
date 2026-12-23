@@ -78,3 +78,25 @@ spec:
       ports:
         - port: 8080
           protocol: TCP
+
+---
+# Envoy gateway -> dashboard (zeroclaw.internal.white.fm).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-envoy-gateway
+  namespace: zeroclaw
+spec:
+  podSelector:
+    matchLabels:
+      app: zeroclaw
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+      ports:
+        - port: 42617
+          protocol: TCP
