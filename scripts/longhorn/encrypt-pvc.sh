@@ -21,6 +21,17 @@ k() { kubectl --request-timeout=60s "$@"; }
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }
 image=docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 affinity="affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: NotIn, values: [rke2-node-14, rke2-node-50]}]}]}}}"
+# Reusing a volume while it is still detaching can leave Kubernetes believing it is
+# attached when Longhorn has it detached; the next pod then never starts.
+detached() {
+  local i va st
+  for i in $(seq 60); do
+    va=$(k get volumeattachments -o json | jq --arg v "$1" '[.items[]|select(.spec.source.persistentVolumeName==$v)]|length')
+    st=$(k -n longhorn-system get volumes.longhorn.io "$1" -o jsonpath='{.status.state}')
+    [ "$va" = 0 ] && [ "$st" = detached ] && return 0; sleep 3
+  done
+  say "volume $1 did not detach"; return 1
+}
 new="$pvc-enc" job="encrypt-$(printf %s "$pvc" | cut -c1-40)"
 
 j=$(k -n "$ns" get pvc "$pvc" -o json)
@@ -56,6 +67,8 @@ spec:
 Y
 kubectl -n "$ns" wait "pod/$job-format" --for=jsonpath='{.status.phase}'=Succeeded --timeout=900s >/dev/null
 k -n "$ns" delete pod "$job-format" --wait=true >/dev/null
+newpv=$(k -n "$ns" get pvc "$new" -o jsonpath='{.spec.volumeName}')
+detached "$newpv"
 say "encrypted volume formatted"
 
 declare -a reps=()
@@ -84,6 +97,7 @@ for _ in $(seq 60); do
   [ "$left" = 0 ] && break; sleep 5
 done
 [ "$left" = 0 ] || { say "pods still use the claim"; false; }
+detached "$oldpv"
 say "stopped"
 
 k -n "$ns" apply -f - >/dev/null <<Y
@@ -121,6 +135,12 @@ spec:
         - {name: old, persistentVolumeClaim: {claimName: $pvc}}
         - {name: new, persistentVolumeClaim: {claimName: $new}}
 Y
+started=
+for _ in $(seq 80); do
+  started=$(k -n "$ns" get pods -l "job-name=$job" -o json | jq -r '.items[].status.containerStatuses[]?.state|(.running//.terminated)//empty')
+  [ -n "$started" ] && break; sleep 3
+done
+[ -n "$started" ] || { say "copy pod did not start in 4 minutes"; k -n "$ns" delete job "$job" >/dev/null; false; }
 for _ in $(seq 360); do
   s=$(k -n "$ns" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}')
   case $s in 1/*) break ;; */1) k -n "$ns" logs "job/$job" --tail=20; false ;; esac; sleep 5
@@ -128,9 +148,9 @@ done
 [ "${s%%/*}" = 1 ] || { say "copy timed out"; false; }
 say "$(k -n "$ns" logs "job/$job" --tail=1)"
 
-newpv=$(k -n "$ns" get pvc "$new" -o jsonpath='{.spec.volumeName}')
 [ "$(k -n longhorn-system get volumes.longhorn.io "$newpv" -o jsonpath='{.spec.encrypted}')" = true ] || { say "new volume is not encrypted"; false; }
 k -n "$ns" delete job "$job" --wait=true >/dev/null
+detached "$newpv"; detached "$oldpv"
 
 # Nothing may have started the app again since the copy.
 for r in "${reps[@]}"; do case $r in cronjob/*) continue ;; esac
