@@ -23,12 +23,15 @@ image=docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a
 affinity="affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: NotIn, values: [rke2-node-14, rke2-node-50]}]}]}}}"
 # Reusing a volume while it is still detaching can leave Kubernetes believing it is
 # attached when Longhorn has it detached; the next pod then never starts.
+# detached <pv> <volume>. Longhorn may keep a volume attached for its own rebuild; that
+# does not block the next pod, only a leftover CSI attachment does.
 detached() {
-  local i va st
+  local i va csi st
   for i in $(seq 60); do
     va=$(k get volumeattachments -o json | jq --arg v "$1" '[.items[]|select(.spec.source.persistentVolumeName==$v)]|length')
-    st=$(k -n longhorn-system get volumes.longhorn.io "$1" -o jsonpath='{.status.state}')
-    [ "$va" = 0 ] && [ "$st" = detached ] && return 0; sleep 3
+    st=$(k -n longhorn-system get volumes.longhorn.io "$2" -o jsonpath='{.status.state}')
+    csi=$(k -n longhorn-system get volumeattachments.longhorn.io "$2" -o json | jq '[.spec.attachmentTickets[]?|select(.type=="csi-attacher")]|length')
+    [ "$va$csi" = 00 ] && [[ $st = detached || $st = attached ]] && return 0; sleep 3
   done
   say "volume $1 did not detach"; return 1
 }
@@ -68,7 +71,7 @@ Y
 kubectl -n "$ns" wait "pod/$job-format" --for=jsonpath='{.status.phase}'=Succeeded --timeout=900s >/dev/null
 k -n "$ns" delete pod "$job-format" --wait=true >/dev/null
 newpv=$(k -n "$ns" get pvc "$new" -o jsonpath='{.spec.volumeName}')
-detached "$newpv"
+detached "$newpv" "$newpv"
 say "encrypted volume formatted"
 
 declare -a reps=()
@@ -98,7 +101,7 @@ for _ in $(seq 60); do
   [ "$left" = 0 ] && break; sleep 5
 done
 [ "$left" = 0 ] || { say "pods still use the claim"; false; }
-detached "$oldpv"
+detached "$oldpv" "$vol"
 say "stopped"
 
 k -n "$ns" apply -f - >/dev/null <<Y
@@ -151,7 +154,7 @@ say "$(k -n "$ns" logs "job/$job" --tail=1)"
 
 [ "$(k -n longhorn-system get volumes.longhorn.io "$newpv" -o jsonpath='{.spec.encrypted}')" = true ] || { say "new volume is not encrypted"; false; }
 k -n "$ns" delete job "$job" --wait=true >/dev/null
-detached "$newpv"; detached "$oldpv"
+detached "$newpv" "$newpv"; detached "$oldpv" "$vol"
 
 # Nothing may have started the app again since the copy.
 for r in "${reps[@]}"; do case $r in cronjob/*) continue ;; esac
