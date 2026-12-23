@@ -10,7 +10,7 @@ spec:
     matchLabels:
       app: calibre-web-automated
   port: 8083
-  accessPolicy: audit
+  accessPolicy: deny
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -54,7 +54,7 @@ spec:
     matchLabels:
       app: lazylibrarian
   port: 5299
-  accessPolicy: audit
+  accessPolicy: deny
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -98,7 +98,7 @@ spec:
     matchLabels:
       app: crowdsec-envoy-bouncer
   port: 8080
-  accessPolicy: audit
+  accessPolicy: deny
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -142,7 +142,7 @@ spec:
     matchLabels:
       app: crowdsec-envoy-bouncer-secondary
   port: 8080
-  accessPolicy: audit
+  accessPolicy: deny
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -186,7 +186,7 @@ spec:
     matchLabels:
       app: crowdsec-cold-start-check
   port: 8080
-  accessPolicy: audit
+  accessPolicy: deny
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -230,7 +230,7 @@ spec:
     matchLabels:
       app: headplane
   port: 3000
-  accessPolicy: audit
+  accessPolicy: deny
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -274,7 +274,7 @@ spec:
     matchLabels:
       app: homarr
   port: 7575
-  accessPolicy: audit
+  accessPolicy: deny
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -318,7 +318,7 @@ spec:
     matchLabels:
       app: uptime-kuma
   port: 3001
-  accessPolicy: audit
+  accessPolicy: deny
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -362,7 +362,7 @@ spec:
     matchLabels:
       app: wallabag
   port: 80
-  accessPolicy: audit
+  accessPolicy: deny
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -390,6 +390,52 @@ spec:
     group: policy.linkerd.io
     kind: Server
     name: wallabag-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
+---
+# Not a health check: queries sent through the API server's service proxy
+# (kubectl get --raw .../services/prometheus:9090/proxy/...) arrive from a node address.
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: prometheus-http
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app: prometheus
+  port: 9090
+  accessPolicy: deny
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: prometheus-http-any-meshed
+  namespace: observability
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: prometheus-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: prometheus-http-cluster-nodes
+  namespace: observability
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: prometheus-http
   requiredAuthenticationRefs:
     - group: policy.linkerd.io
       kind: NetworkAuthentication
