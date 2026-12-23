@@ -1,0 +1,103 @@
+# mcpproxy for in-cluster agents (ZeroClaw). Image: images/mcp-gateway. Only
+# self-hosted MCP servers; no SaaS upstreams and no route to the internet.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-gateway
+  namespace: mcp-gateway
+  labels:
+    app: mcp-gateway
+spec:
+  replicas: 1
+  strategy:
+    # RWO encrypted Longhorn volume.
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mcp-gateway
+  template:
+    metadata:
+      labels:
+        app: mcp-gateway
+      annotations:
+        backup.velero.io/backup-volumes-excludes: data,tmp
+    spec:
+      serviceAccountName: mcp-gateway
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Git is the source of truth for the config: copy it in on every start.
+        - name: config
+          image: busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
+          command: ["sh", "-c", "install -m 0600 /config-src/mcp_config.json /data/mcp_config.json"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: config-src, mountPath: /config-src, readOnly: true}
+      containers:
+        - name: mcpproxy
+          image: registry.internal.white.fm/mcp-gateway
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - {name: HOME, value: /data}
+            - {name: TMPDIR, value: /tmp}
+            - {name: DO_NOT_TRACK, value: "1"}
+            - {name: MCPPROXY_TELEMETRY, value: "false"}
+            - {name: MCPPROXY_DISABLE_AUTO_UPDATE, value: "true"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 2Gi}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            failureThreshold: 4
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: secrets, mountPath: /run/secrets/mcp, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: k8s-mcp, mountPath: /etc/kubernetes-mcp-server, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: mcp-gateway-data
+        - name: config-src
+          configMap:
+            name: mcp-gateway-config
+        - name: secrets
+          secret:
+            secretName: mcp-gateway-secrets
+            defaultMode: 0440
+        - name: k8s-mcp
+          configMap:
+            name: kubernetes-mcp-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
