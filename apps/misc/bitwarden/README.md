@@ -73,6 +73,11 @@ owns 443 on the NAS address). Then send `vault.internal.white.fm` to 10.100.1.26
 Clients need no other change: same URL, same certificate name. Anything changed
 since the archive (at most an hour) is not on the standby.
 
+The standby's TLS is Lite's own nginx, which offers classical TLS 1.3 (X25519)
+but not ML-KEM. That's fine for an emergency copy; the cluster path stays
+post-quantum. `tls443` (socat) passes 443 to Lite's 8443 because DSM's kernel
+cannot let an unprivileged process bind low ports.
+
 **Fail back:**
 
 1. If nothing was changed on the standby: `failover.sh stop`, remove the DNS
@@ -91,7 +96,8 @@ since the archive (at most an hour) is not on the standby.
    the cluster Deployment to 0, run `/restore-db.sh /backups/<archive> --clean --yes`
    in a one-off pod with the same volumes (or `kubectl debug`), and scale back to 1.
 
-**Test it** (safe while the cluster is up, since it binds only 10.100.1.26):
+**Test it** (safe while the cluster is up, since it binds only 10.100.1.26;
+last run 2026-12-23: restore, `/alive`, `/api/alive`, identity and web vault all 200):
 `failover.sh start`, then
 `curl --resolve vault.internal.white.fm:443:10.100.1.26 https://vault.internal.white.fm/alive`,
 log in from a browser with a hosts entry, then `failover.sh stop`.
