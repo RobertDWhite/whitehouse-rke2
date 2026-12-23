@@ -96,14 +96,19 @@ restore() {
   [ "$app" = - ] || k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile- >/dev/null || true
 }
 trap 'say "FAILED before the swap: original claim and volume untouched, starting the app again"; restore' ERR
-[ "$app" = - ] || k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
-# The pause does not stop a sync that was already queued (a push to main right before
-# this restarts the app mid-copy). Wait until the first app has been idle for 20 s.
-idle=0 tries=0
-while [ "$app" != - ] && [ $idle -lt 4 ]; do
-  [ $((tries+=1)) -le 60 ] || { say "Argo app ${app%%,*} is still syncing after 5 minutes"; false; }
-  busy=$(k -n argocd get application "${app%%,*}" -o json | jq 'if .operation or .status.operationState.phase=="Running" then 1 else 0 end')
-  if [ "$busy" = 0 ]; then idle=$((idle+1)); else idle=0; fi; sleep 5
+# Pause Argo between syncs: a paused app never finishes a running sync, and one that was
+# already queued (a push to main right before this) would restart the app mid-copy. So wait
+# until the first app is idle, pause, and check it is still idle 20 s later.
+busy() { k -n argocd get application "${app%%,*}" -o json | jq 'if .operation or .status.operationState.phase=="Running" then 1 else 0 end'; }
+paused= tries=0
+while [ "$app" != - ] && [ -z "$paused" ]; do
+  while [ "$(busy)" = 1 ]; do
+    [ $((tries+=1)) -le 180 ] || { say "Argo app ${app%%,*} is still syncing after 15 minutes"; false; }; sleep 5
+  done
+  k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
+  paused=1
+  for _ in 1 2 3 4; do sleep 5; if [ "$(busy)" = 1 ]; then paused=; fi; done
+  [ -n "$paused" ] || k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile- >/dev/null
 done
 for w in "$@"; do
   v=$(getw "$w"); reps=("$w=$v" ${reps[@]+"${reps[@]}"})
