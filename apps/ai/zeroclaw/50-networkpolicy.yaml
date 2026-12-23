@@ -3,6 +3,8 @@
 #   - qwen-router (qwen-flash:8000), the local Qwen4 endpoint
 #   - Synapse (matrix:8008), admitted by platform/policy/network-policies/matrix.yaml
 #   - jetlog-mcp and tally-mcp (:8080), admitted in their own namespaces
+#   - the Envoy gateway (:10443) for https://matrix.white.fm, where the Matrix
+#     SDK lands after Synapse's well-known; still inside the house
 # Every hop is inside the Linkerd mesh (mTLS with the hybrid PQ key exchange).
 # 51-egress-lockdown.yaml adds a Linkerd deny for anything outside the cluster.
 # Linkerd siblings (-l5d) live in platform/networking/linkerd-mesh/netpol/.
@@ -77,6 +79,20 @@ spec:
               app: tally-mcp
       ports:
         - port: 8080
+          protocol: TCP
+    # The Matrix SDK follows Synapse's /.well-known/matrix/client to
+    # https://matrix.white.fm, which resolves internally to the Envoy gateway
+    # (10.99.5.110). Envoy's HTTPS listener is port 10443 on its pods.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              gateway.envoyproxy.io/owning-gateway-name: main
+      ports:
+        - port: 10443
           protocol: TCP
 
 ---
