@@ -42,6 +42,10 @@ port follows `proxy.defaultInboundPolicy` in the control plane values.
 
 When you add a LoadBalancer or an admission webhook, add its port here.
 
+Clients outside the mesh (hostNetwork pods, the VPN and Tailscale exceptions below)
+get refused on every port that is not listed, so give them an explicit policy too.
+A refusal is a 403 from the proxy, logged as `Request denied` or `Connection denied`.
+
 ## Per-workload exceptions
 
 - `linkerd.io/inject: disabled`: VPN and gluetun pods, Tailscale routers, the obfs4
