@@ -1,0 +1,397 @@
+# Health checks the proxy does not recognise as probes: ones that follow a redirect,
+# and gRPC checks. Allow mesh identities plus the node addresses, nothing else.
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: calibre-web-http
+  namespace: calibre
+spec:
+  podSelector:
+    matchLabels:
+      app: calibre-web-automated
+  port: 8083
+  accessPolicy: audit
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: calibre-web-http-any-meshed
+  namespace: calibre
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: calibre-web-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: calibre-web-http-cluster-nodes
+  namespace: calibre
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: calibre-web-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: lazylibrarian-http
+  namespace: calibre
+spec:
+  podSelector:
+    matchLabels:
+      app: lazylibrarian
+  port: 5299
+  accessPolicy: audit
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: lazylibrarian-http-any-meshed
+  namespace: calibre
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: lazylibrarian-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: lazylibrarian-http-cluster-nodes
+  namespace: calibre
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: lazylibrarian-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: crowdsec-envoy-bouncer-http
+  namespace: crowdsec
+spec:
+  podSelector:
+    matchLabels:
+      app: crowdsec-envoy-bouncer
+  port: 8080
+  accessPolicy: audit
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: crowdsec-envoy-bouncer-http-any-meshed
+  namespace: crowdsec
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: crowdsec-envoy-bouncer-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: crowdsec-envoy-bouncer-http-cluster-nodes
+  namespace: crowdsec
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: crowdsec-envoy-bouncer-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: crowdsec-envoy-bouncer-secondary-http
+  namespace: crowdsec
+spec:
+  podSelector:
+    matchLabels:
+      app: crowdsec-envoy-bouncer-secondary
+  port: 8080
+  accessPolicy: audit
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: crowdsec-envoy-bouncer-secondary-http-any-meshed
+  namespace: crowdsec
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: crowdsec-envoy-bouncer-secondary-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: crowdsec-envoy-bouncer-secondary-http-cluster-nodes
+  namespace: crowdsec
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: crowdsec-envoy-bouncer-secondary-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: crowdsec-cold-start-check-http
+  namespace: crowdsec
+spec:
+  podSelector:
+    matchLabels:
+      app: crowdsec-cold-start-check
+  port: 8080
+  accessPolicy: audit
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: crowdsec-cold-start-check-http-any-meshed
+  namespace: crowdsec
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: crowdsec-cold-start-check-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: crowdsec-cold-start-check-http-cluster-nodes
+  namespace: crowdsec
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: crowdsec-cold-start-check-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: headplane-http
+  namespace: headscale
+spec:
+  podSelector:
+    matchLabels:
+      app: headplane
+  port: 3000
+  accessPolicy: audit
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: headplane-http-any-meshed
+  namespace: headscale
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: headplane-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: headplane-http-cluster-nodes
+  namespace: headscale
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: headplane-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: homarr-http
+  namespace: homarr
+spec:
+  podSelector:
+    matchLabels:
+      app: homarr
+  port: 7575
+  accessPolicy: audit
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: homarr-http-any-meshed
+  namespace: homarr
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: homarr-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: homarr-http-cluster-nodes
+  namespace: homarr
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: homarr-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: uptime-kuma-http
+  namespace: uptime-kuma
+spec:
+  podSelector:
+    matchLabels:
+      app: uptime-kuma
+  port: 3001
+  accessPolicy: audit
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: uptime-kuma-http-any-meshed
+  namespace: uptime-kuma
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: uptime-kuma-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: uptime-kuma-http-cluster-nodes
+  namespace: uptime-kuma
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: uptime-kuma-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: wallabag-http
+  namespace: wallabag
+spec:
+  podSelector:
+    matchLabels:
+      app: wallabag
+  port: 80
+  accessPolicy: audit
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: wallabag-http-any-meshed
+  namespace: wallabag
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: wallabag-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: any-meshed
+      namespace: linkerd
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: wallabag-http-cluster-nodes
+  namespace: wallabag
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: wallabag-http
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: cluster-nodes
+      namespace: linkerd

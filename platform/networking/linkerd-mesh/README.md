@@ -29,6 +29,19 @@ Cluster-wide pieces that let workloads run inside the Linkerd mesh.
 When you change a namespace's own NetworkPolicies, rerun step 2. Otherwise the siblings
 go stale.
 
+## Inbound policy
+
+`policy/` lists the ports that accept clients without a mesh identity. Every other
+port follows `proxy.defaultInboundPolicy` in the control plane values.
+
+- `lan-ports.yaml`: LoadBalancer and NodePort ports with LAN clients.
+- `own-tls-ports.yaml`: admission webhooks and HTTPS ports that carry their own TLS.
+- `kubelet-ports.yaml`: health checks the proxy does not recognise as probes, such as
+  one that follows a redirect. Only mesh identities and node addresses are allowed.
+- `authentication.yaml`: the node addresses. Add both addresses of a new node.
+
+When you add a LoadBalancer or an admission webhook, add its port here.
+
 ## Per-workload exceptions
 
 - `linkerd.io/inject: disabled`: VPN and gluetun pods, Tailscale routers, the obfs4
