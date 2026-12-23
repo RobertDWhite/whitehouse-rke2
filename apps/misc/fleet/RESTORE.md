@@ -5,7 +5,7 @@ Three backup tiers, in order of preference:
 | Tier | Source | RPO | Restore time |
 |------|--------|-----|--------------|
 | 1 | mysqldump on `fleet-mysql-dumps` PVC | ≤6h | 5–10 min |
-| 2 | Velero CSI snapshot of `fleet-mysql` PVC | ≤24h | 10–20 min |
+| 2 | Velero backup of `fleet-mysql-v2` PVC | ≤24h | 10–20 min |
 | 3 | Off-cluster: SOPS secret in git + dump PVC also caught by Velero | ≤24h | 30+ min |
 
 ## GitOps ownership and recovery scope
