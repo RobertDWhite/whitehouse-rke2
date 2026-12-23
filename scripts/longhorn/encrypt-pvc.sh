@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Move one PVC onto the longhorn-encrypted class, keeping its name.
+#
+#   encrypt-pvc.sh <namespace> <pvc> <argo-app> <kind/name>...
+#
+# <kind/name>... are every workload that mounts the PVC. They are scaled to 0 for
+# the copy. The Argo app is paused with skip-reconcile meanwhile ("-" for no app).
+# The old PV is set to Retain and left Released, so the old volume survives.
+# Rollback: scale down, delete the PVC, clear the old PV's claimRef, recreate the
+# PVC with spec.volumeName set to the old PV.
+#
+# After it finishes, set storageClassName: longhorn-encrypted in the PVC manifest.
+# StatefulSet volumeClaimTemplates are immutable and can stay as they are.
+set -euo pipefail
+ns=$1 pvc=$2 app=$3; shift 3
+k() { kubectl --request-timeout=60s "$@"; }
+say() { printf '%s %s\n' "$(date +%T)" "$*"; }
+image=docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+affinity="affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: NotIn, values: [rke2-node-14, rke2-node-50]}]}]}}}"
+new="$pvc-enc" job="encrypt-$(printf %s "$pvc" | cut -c1-40)"
+
+j=$(k -n "$ns" get pvc "$pvc" -o json)
+[ "$(jq -r .spec.storageClassName <<<"$j")" != longhorn-encrypted ] || { say "already encrypted"; exit 0; }
+oldpv=$(jq -r .spec.volumeName <<<"$j"); size=$(jq -r .spec.resources.requests.storage <<<"$j")
+[ "$(jq -r '.spec.accessModes|join(",")' <<<"$j")" = ReadWriteOnce ] || { say "only ReadWriteOnce is supported"; exit 1; }
+vol=$(k get pv "$oldpv" -o jsonpath='{.spec.csi.volumeHandle}')
+say "$ns/$pvc $size pv=$oldpv volume=$vol"
+
+# Every pod using the claim must belong to a workload we scale.
+users=$(k -n "$ns" get pods -o json | jq -r --arg c "$pvc" '.items[]|select(.status.phase=="Running" or .status.phase=="Pending")|select(any(.spec.volumes[]?;.persistentVolumeClaim.claimName==$c))|.metadata.name')
+say "users: $(xargs <<<"$users")"
+
+# Create and format the encrypted volume first: formatting can take minutes.
+k -n "$ns" apply -f - >/dev/null <<Y
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: $new, namespace: $ns}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn-encrypted
+  resources: {requests: {storage: $size}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: $job-format, namespace: $ns, annotations: {linkerd.io/inject: disabled}, labels: {velero.io/exclude-from-backup: "true"}}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  $affinity
+  containers: [{name: format, image: "$image", command: ["true"], volumeMounts: [{name: new, mountPath: /new}]}]
+  volumes: [{name: new, persistentVolumeClaim: {claimName: $new}}]
+Y
+kubectl -n "$ns" wait "pod/$job-format" --for=jsonpath='{.status.phase}'=Succeeded --timeout=900s >/dev/null
+k -n "$ns" delete pod "$job-format" --wait=true >/dev/null
+say "encrypted volume formatted"
+
+declare -a reps=()
+restore() {
+  for r in "${reps[@]}"; do k -n "$ns" scale "${r%%=*}" --replicas="${r##*=}" >/dev/null || true; done
+  [ "$app" = - ] || k -n argocd annotate application "$app" argocd.argoproj.io/skip-reconcile- >/dev/null || true
+}
+trap 'say "FAILED before the swap: original claim and volume untouched, starting the app again"; restore' ERR
+[ "$app" = - ] || k -n argocd annotate application "$app" argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
+for w in "$@"; do reps+=("$w=$(k -n "$ns" get "$w" -o jsonpath='{.spec.replicas}')"); k -n "$ns" scale "$w" --replicas=0 >/dev/null; done
+for _ in $(seq 60); do
+  left=$(k -n "$ns" get pods -o json | jq -r --arg c "$pvc" '[.items[]|select(.status.phase!="Succeeded" and .status.phase!="Failed")|select(any(.spec.volumes[]?;.persistentVolumeClaim.claimName==$c))]|length')
+  [ "$left" = 0 ] && break; sleep 5
+done
+[ "$left" = 0 ] || { say "pods still use the claim"; false; }
+say "stopped"
+
+k -n "$ns" apply -f - >/dev/null <<Y
+apiVersion: batch/v1
+kind: Job
+metadata: {name: $job, namespace: $ns}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      annotations: {linkerd.io/inject: disabled}
+      labels: {velero.io/exclude-from-backup: "true"}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      $affinity
+      containers:
+        - name: copy
+          image: $image
+          command: [sh, -ec]
+          args:
+            - |
+              cd /old; find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec cp -a -t /new {} +
+              chown --reference=/old /new; chmod --reference=/old /new; sync
+              # Owner, mode, size, link target of everything, and a checksum of every file.
+              list() { cd "\$1"; find . -path ./lost+found -prune -o ! -type d -printf '%p|%y|%u|%g|%m|%s|%l\n' -o -printf '%p|d|%u|%g|%m\n' | LC_ALL=C sort
+                find . -path ./lost+found -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum; }
+              list /old >/tmp/a; list /new >/tmp/b
+              cmp /tmp/a /tmp/b || { echo DIFFERENCES; diff /tmp/a /tmp/b | head -20; exit 1; }
+              echo "verified files=\$(find /new -type f | wc -l) bytes=\$(du -sk /new | cut -f1)K"
+          volumeMounts: [{name: old, mountPath: /old, readOnly: true}, {name: new, mountPath: /new}]
+      volumes:
+        - {name: old, persistentVolumeClaim: {claimName: $pvc}}
+        - {name: new, persistentVolumeClaim: {claimName: $new}}
+Y
+for _ in $(seq 360); do
+  s=$(k -n "$ns" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}')
+  case $s in 1/*) break ;; */1) k -n "$ns" logs "job/$job" --tail=20; false ;; esac; sleep 5
+done
+[ "${s%%/*}" = 1 ] || { say "copy timed out"; false; }
+say "$(k -n "$ns" logs "job/$job" --tail=1)"
+
+newpv=$(k -n "$ns" get pvc "$new" -o jsonpath='{.spec.volumeName}')
+[ "$(k -n longhorn-system get volumes.longhorn.io "$newpv" -o jsonpath='{.spec.encrypted}')" = true ] || { say "new volume is not encrypted"; false; }
+k -n "$ns" delete job "$job" --wait=true >/dev/null
+
+# Swap. Both PVs are Retain from here on.
+k patch pv "$oldpv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' >/dev/null
+[ "$(k get pv "$newpv" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')" = Retain ]
+[ "$(k get pv "$oldpv" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')" = Retain ]
+# From here a restart could create an empty claim (StatefulSet template, Argo), so on
+# failure leave everything stopped and paused.
+trap 'say "FAILED during the swap: app left stopped and Argo paused. Old data: PV $oldpv. Encrypted copy: PV $newpv. Bind $ns/$pvc to one of them, then scale: ${reps[*]}"' ERR
+k label pv "$oldpv" pre-encryption="$ns.$pvc" --overwrite >/dev/null
+k -n "$ns" delete pvc "$new" "$pvc" --wait=true --timeout=120s >/dev/null
+[ -z "${TEST_FAIL_SWAP:-}" ]
+k patch pv "$newpv" --type=json -p '[{"op":"remove","path":"/spec/claimRef"}]' >/dev/null
+jq --arg v "$newpv" '{apiVersion,kind,metadata:{name:.metadata.name,namespace:.metadata.namespace,labels:.metadata.labels,annotations:((.metadata.annotations//{})|with_entries(select(.key|test("^(pv.kubernetes.io|volume.|kubectl.)")|not)))},spec:{accessModes:.spec.accessModes,resources:.spec.resources,storageClassName:"longhorn-encrypted",volumeName:$v}}' <<<"$j" | k apply -f - >/dev/null
+for _ in $(seq 30); do [ "$(k -n "$ns" get pvc "$pvc" -o jsonpath='{.status.phase}')" = Bound ] && break; sleep 2; done
+[ "$(k -n "$ns" get pvc "$pvc" -o jsonpath='{.status.phase}')" = Bound ]
+trap - ERR
+say "swapped to $newpv (old PV $oldpv kept)"
+for r in "${reps[@]}"; do k -n "$ns" scale "${r%%=*}" --replicas="${r##*=}" >/dev/null; done
+for r in "${reps[@]}"; do k -n "$ns" rollout status "${r%%=*}" --timeout=600s 2>&1 | tail -1; done
+say "done. Argo app $app is still paused; put storageClassName in git, then remove argocd.argoproj.io/skip-reconcile"
