@@ -34,9 +34,11 @@ spec:
           type: RuntimeDefault
       initContainers:
         # Git is the source of truth for the config: copy it in on every start.
+        # mcpproxy wants a data dir it owns with mode 0700; the volume root is
+        # root-owned, so it lives in /data/state.
         - name: config
           image: busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
-          command: ["sh", "-c", "install -m 0600 /config-src/mcp_config.json /data/mcp_config.json"]
+          command: ["sh", "-c", "mkdir -p /data/state && chmod 0700 /data/state && install -m 0600 /config-src/mcp_config.json /data/state/mcp_config.json"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -51,11 +53,12 @@ spec:
       containers:
         - name: mcpproxy
           image: registry.internal.white.fm/mcp-gateway
+          args: ["serve", "--config", "/data/state/mcp_config.json", "--data-dir", "/data/state"]
           ports:
             - name: http
               containerPort: 8080
           env:
-            - {name: HOME, value: /data}
+            - {name: HOME, value: /data/state}
             - {name: TMPDIR, value: /tmp}
             - {name: DO_NOT_TRACK, value: "1"}
             - {name: MCPPROXY_TELEMETRY, value: "false"}
