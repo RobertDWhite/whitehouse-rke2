@@ -1,6 +1,7 @@
 # Default-deny, no internet. The pod may reach only:
 #   - cluster DNS
-#   - qwen-router (qwen-flash:8000), the local Qwen4 endpoint
+#   - Qwen4 on qwen-router, qwen-5090 (RTX 5090) and qwen-flash (GB10) :8000,
+#     and the GB10 Ollama (ai-stack/ollama-5090 :11434)
 #   - Synapse (matrix:8008), admitted by platform/policy/network-policies/matrix.yaml
 #   - jetlog-mcp and tally-mcp (:8080), admitted in their own namespaces
 #   - mcp-gateway (:8080), the in-cluster mcpproxy with every self-hosted MCP server
@@ -51,10 +52,22 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: qwen-flash
           podSelector:
-            matchLabels:
-              app: qwen-router
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [qwen-router, qwen-5090, qwen-flash]
       ports:
         - port: 8000
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ai-stack
+          podSelector:
+            matchLabels:
+              app: ollama-5090
+      ports:
+        - port: 11434
           protocol: TCP
     - to:
         - namespaceSelector:
