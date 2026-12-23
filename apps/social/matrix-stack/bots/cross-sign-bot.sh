@@ -57,7 +57,10 @@ def req(method, path, token, body=None):
     try: return json.loads(urllib.request.urlopen(r).read() or b"{}")
     except urllib.error.HTTPError as e: raise RuntimeError(f"{method} {path.split('?')[0]} -> {e.code} {e.read().decode()[:300]}") from None
 
-secret = re.search(r'^registration_shared_secret:\s*"([^"]+)"', open("/config-rendered/homeserver.yaml").read(), re.M).group(1).encode()
+_hs = open("/config-rendered/homeserver.yaml").read()
+_m = re.search(r'^registration_shared_secret:\s*"([^"]+)"', _hs, re.M)
+_p = re.search(r'^registration_shared_secret_path:\s*"?([^"\s]+)"?', _hs, re.M)
+secret = (_m.group(1) if _m else open(_p.group(1)).read().strip()).encode()
 au, ap = "xsign-" + secrets.token_hex(4), secrets.token_urlsafe(32)
 nonce = json.loads(urllib.request.urlopen(HS + "/_synapse/admin/v1/register").read())["nonce"]
 mac = hmac.new(secret, nonce.encode() + b"\0" + au.encode() + b"\0" + ap.encode() + b"\0admin", hashlib.sha1).hexdigest()
