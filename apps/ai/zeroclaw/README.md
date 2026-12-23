@@ -30,13 +30,17 @@ servers. Upstream: <https://github.com/zeroclaw-labs/zeroclaw> (Apache-2.0).
 
 ## Config
 
-`10-config.sops.yaml` holds `config.toml`. An init container copies it into
-`/zeroclaw-data/config` on every start, so git is the source of truth; edits made
-through the dashboard or `zeroclaw config set` are lost on restart. The Secret
-carries `needs-hash`, so a config change rolls the pod.
+Edit config in the dashboard and press **Reload daemon** (`allow_remote_admin`
+is on; only paired browsers can do it). The live `config.toml` lives on the
+encrypted volume and survives restarts; it also holds the paired browsers.
+
+`10-config.sops.yaml` is the seed and the backup: an init container copies it in
+only when no live config exists. After meaningful dashboard changes, ask for
+them to be exported back to git. To reset to git's version:
 
 ```sh
-sops apps/ai/zeroclaw/10-config.sops.yaml
+# from a debug container sharing the pod's process namespace (uid 65534)
+rm /proc/1/root/zeroclaw-data/config/config.toml   # then restart the pod
 ```
 
 - Agent `assistant`, risk level `supervised`: medium-risk tool calls ask for
