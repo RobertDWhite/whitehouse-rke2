@@ -1,0 +1,100 @@
+# iMessage bridge: BlueBubbles on the Mac mini <-> ZeroClaw's webhook channel.
+# bridge.py documents the safety rules (only Robert's own messages, note-to-self
+# chat or a "zc" prefix; replies only into chats he just triggered).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: imessage-bridge
+  namespace: zeroclaw
+  labels:
+    app: imessage-bridge
+spec:
+  replicas: 1
+  # Single instance: it keeps the "chats Robert just triggered" list in memory.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: imessage-bridge
+  template:
+    metadata:
+      labels:
+        app: imessage-bridge
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 65534
+        runAsGroup: 65534
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bridge
+          image: python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
+          command: ["python3", "-I", "-u", "/app/bridge.py"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: BLUEBUBBLES_URL
+              value: http://bluebubbles.internal.white.fm:1234
+            - name: ZEROCLAW_WEBHOOK_URL
+              value: http://zeroclaw.zeroclaw.svc.cluster.local:8091/imessage
+            # The address BlueBubbles calls back (this Service's LAN IP).
+            - name: CALLBACK_URL
+              value: http://10.99.5.130:8080/bluebubbles
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 60
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+            - name: secrets
+              mountPath: /run/secrets/bridge
+              readOnly: true
+      volumes:
+        - name: app
+          configMap:
+            name: imessage-bridge
+        - name: secrets
+          secret:
+            secretName: imessage-bridge
+            defaultMode: 0444
+---
+# LAN address for BlueBubbles callbacks; ZeroClaw uses the same Service in-cluster.
+# externalTrafficPolicy Local keeps the Mac mini's source IP for the NetworkPolicy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: imessage-bridge
+  namespace: zeroclaw
+spec:
+  type: LoadBalancer
+  loadBalancerIP: 10.99.5.130
+  externalTrafficPolicy: Local
+  selector:
+    app: imessage-bridge
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
