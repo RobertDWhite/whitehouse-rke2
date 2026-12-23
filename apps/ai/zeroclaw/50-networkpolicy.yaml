@@ -8,6 +8,7 @@
 #   - Speaches (riffado:8000) and Kokoro (kokoro:8880) for speech in and out
 #   - the Qwen3 embeddings service (graph/embeddings :8080) for memory search
 #   - the iMessage bridge (imessage-bridge :8080) for replies to BlueBubbles
+#   - agent-api (:8080), the OpenAI-compatible front used by OpenCode/T3
 #   - the Envoy gateway (:10443) for https://matrix.white.fm, where the Matrix
 #     SDK lands after Synapse's well-known; still inside the house
 # Every hop is inside the Linkerd mesh (mTLS with the hybrid PQ key exchange).
@@ -137,6 +138,14 @@ spec:
       ports:
         - port: 8080
           protocol: TCP
+    # agent-api (agent-api/): replies to OpenCode/T3 turns.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: agent-api
+      ports:
+        - port: 8080
+          protocol: TCP
     # In-cluster MCP gateway (apps/ai/mcp-gateway): all self-hosted tools.
     - to:
         - namespaceSelector:
@@ -255,4 +264,73 @@ spec:
               app: zeroclaw
       ports:
         - port: 8091
+          protocol: TCP
+
+---
+# agent-api -> ZeroClaw's T3 webhook channel.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-agent-api
+  namespace: zeroclaw
+spec:
+  podSelector:
+    matchLabels:
+      app: zeroclaw
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: agent-api
+      ports:
+        - port: 8092
+          protocol: TCP
+
+---
+# agent-api: called by the Envoy gateway (zeroclaw-api.internal.white.fm) and by
+# ZeroClaw (replies); calls only ZeroClaw.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-api
+  namespace: zeroclaw
+spec:
+  podSelector:
+    matchLabels:
+      app: agent-api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+        - podSelector:
+            matchLabels:
+              app: zeroclaw
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: zeroclaw
+      ports:
+        - port: 8092
           protocol: TCP

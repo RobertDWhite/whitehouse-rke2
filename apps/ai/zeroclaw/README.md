@@ -107,6 +107,19 @@ secret are also in ZeroClaw's `[channels.webhook.imessage]`. The peer group
 was added to the live config by hand (`zeroclaw config set` cannot create a new
 map entry). Text only: attachments arrive as a note.
 
+## T3 / OpenCode
+
+ZeroClaw has no chat-completions API, so `agent-api/server.py` (Python standard
+library) provides one at `https://zeroclaw-api.internal.white.fm/v1` (internal
+listener, Bearer key from `agent-api/secret.sops.yaml`, model `zeroclaw`). Each
+request sends the latest user message, HMAC-signed, to ZeroClaw's
+`webhook.t3` channel (:8092) as sender `robert`. ZeroClaw replies to
+`agent-api /reply`, and the API returns the reply once ZeroClaw has been quiet for
+4 s. Replies stream with keep-alive comments. A conversation maps to one ZeroClaw
+thread, keyed by a hash of its first user message, so ZeroClaw keeps the history
+and runs its own tools. OpenCode on the Mac has provider `zeroclaw` and a
+tools-off agent `zeroclaw`. In T3, pick OpenCode -> ZeroClaw with agent=zeroclaw.
+
 ## Dashboard
 
 <https://zeroclaw.internal.white.fm> (internal gateway only, `53-httproute-internal.yaml`).
