@@ -1,0 +1,69 @@
+# Bitwarden standby on the Synology. Stopped in normal operation: the cluster
+# instance is the only writer. failover.sh restores the newest hourly archive
+# from the cluster and starts this; see ../README.md.
+#
+# Lives at /volume1/docker/compose/bitwarden-standby/ on the NAS, next to a
+# settings.env (mode 600, not in Git) holding BW_INSTALLATION_ID and
+# BW_INSTALLATION_KEY.
+#
+# It gets its own LAN address (10.100.1.26, macvlan) so it can serve
+# https://vault.internal.white.fm on 443 with the cluster's certificate; DSM
+# already owns 443 on the NAS address.
+name: bitwarden-standby
+
+services:
+  bitwarden:
+    image: ghcr.io/bitwarden/lite:2026.11.3 # keep in step with ../20-deployment.yaml
+    env_file: settings.env
+    environment:
+      BW_DOMAIN: vault.internal.white.fm
+      BW_DB_PROVIDER: sqlite
+      BW_DB_FILE: /etc/bitwarden/vault.db
+      BW_ENABLE_SSL: "true"
+      BW_PORT_HTTPS: "443"
+      BW_PORT_HTTP: "80"
+      BW_SSL_CERT: ssl.crt
+      BW_SSL_KEY: ssl.key
+      BW_ENABLE_EVENTS: "false"
+      BW_ENABLE_SCIM: "false"
+      BW_ENABLE_SSO: "false"
+      globalSettings__disableUserRegistration: "true"
+      # Its own backups while it is the live copy, kept apart from the
+      # cluster's archives (mounted read-only at /cluster-backups).
+      BACKUP_DB: "1"
+      BACKUP_INTERVAL: next hour
+      BACKUP_INTERVAL_FORMAT: "%Y-%m-%d %H:05:00"
+      BACKUP_TIMEZONE: America/New_York
+      BACKUP_RETENTION_DAYS: "14"
+      BACKUP_LITE_TAG: "2026.11.3"
+      RESTORE_STAGE_DIR: /tmp
+    user: "999:999"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=768m
+    security_opt:
+      - no-new-privileges
+    cap_drop:
+      - ALL
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "80"
+    volumes:
+      - /volume1/docker/appdata/bitwarden-standby/config:/etc/bitwarden
+      - /volume1/docker/appdata/bitwarden-standby/logs:/var/log/bitwarden
+      - /volume1/docker/appdata/bitwarden-standby/backups:/backups
+      - /volume1/longhorn-backups/bitwarden/backups:/cluster-backups:ro
+    networks:
+      lan:
+        ipv4_address: 10.100.1.26
+    restart: "no"
+
+networks:
+  lan:
+    driver: macvlan
+    driver_opts:
+      parent: bond0
+    ipam:
+      config:
+        - subnet: 10.100.0.0/22
+          gateway: 10.100.0.1
+          ip_range: 10.100.1.26/32
