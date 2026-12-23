@@ -3,20 +3,38 @@
 #
 #   encrypt-pvc.sh <namespace> <pvc> <argo-app> <kind/name>...
 #
-# <kind/name>... are every workload that mounts the PVC. They are scaled to 0 for
-# the copy. The Argo app is paused with skip-reconcile meanwhile ("-" for no app).
+# <kind/name>... are every workload that mounts the PVC, plus any that should stop
+# with it. List clients first and the database last: they stop in that order and
+# start in reverse. Pass cronjob/<name> to suspend a CronJob that mounts it.
+# Finished pods that mount the PVC are deleted, they block releasing the claim.
+# The Argo app is paused with skip-reconcile meanwhile ("-" for
+# no app, "a,b" when a second app owns the PVC manifest).
 # The old PV is set to Retain and left Released, so the old volume survives.
 # Rollback: scale down, delete the PVC, clear the old PV's claimRef, recreate the
 # PVC with spec.volumeName set to the old PV.
 #
 # After it finishes, set storageClassName: longhorn-encrypted in the PVC manifest.
 # StatefulSet volumeClaimTemplates are immutable and can stay as they are.
-set -euo pipefail
+set -Eeuo pipefail # -E: the ERR trap must also fire inside k()
 ns=$1 pvc=$2 app=$3; shift 3
 k() { kubectl --request-timeout=60s "$@"; }
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }
 image=docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 affinity="affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: NotIn, values: [rke2-node-14, rke2-node-50]}]}]}}}"
+# Reusing a volume while it is still detaching can leave Kubernetes believing it is
+# attached when Longhorn has it detached; the next pod then never starts.
+# detached <pv> <volume>. Longhorn may keep a volume attached for its own rebuild; that
+# does not block the next pod, only a leftover CSI attachment does.
+detached() {
+  local i va csi st
+  for i in $(seq 60); do
+    va=$(k get volumeattachments -o json | jq --arg v "$1" '[.items[]|select(.spec.source.persistentVolumeName==$v)]|length')
+    st=$(k -n longhorn-system get volumes.longhorn.io "$2" -o jsonpath='{.status.state}')
+    csi=$(k -n longhorn-system get volumeattachments.longhorn.io "$2" -o json | jq '[.spec.attachmentTickets[]?|select(.type=="csi-attacher")]|length')
+    [ "$va$csi" = 00 ] && [[ $st = detached || $st = attached ]] && return 0; sleep 3
+  done
+  say "volume $1 did not detach"; return 1
+}
 new="$pvc-enc" job="encrypt-$(printf %s "$pvc" | cut -c1-40)"
 
 j=$(k -n "$ns" get pvc "$pvc" -o json)
@@ -52,22 +70,43 @@ spec:
 Y
 kubectl -n "$ns" wait "pod/$job-format" --for=jsonpath='{.status.phase}'=Succeeded --timeout=900s >/dev/null
 k -n "$ns" delete pod "$job-format" --wait=true >/dev/null
+newpv=$(k -n "$ns" get pvc "$new" -o jsonpath='{.spec.volumeName}')
+detached "$newpv" "$newpv"
 say "encrypted volume formatted"
 
 declare -a reps=()
+# setw kind/name value: replicas, or suspend for a CronJob
+setw() { case $1 in cronjob/*) k -n "$ns" patch "$1" --type=merge -p "{\"spec\":{\"suspend\":$2}}" >/dev/null ;; *) k -n "$ns" scale "$1" --replicas="$2" >/dev/null ;; esac; }
+getw() { case $1 in cronjob/*) k -n "$ns" get "$1" -o json | jq -r '.spec.suspend // false' ;; *) k -n "$ns" get "$1" -o jsonpath='{.spec.replicas}' ;; esac; }
 restore() {
-  for r in "${reps[@]}"; do k -n "$ns" scale "${r%%=*}" --replicas="${r##*=}" >/dev/null || true; done
-  [ "$app" = - ] || k -n argocd annotate application "$app" argocd.argoproj.io/skip-reconcile- >/dev/null || true
+  for r in ${reps[@]+"${reps[@]}"}; do setw "${r%%=*}" "${r##*=}" || true; done
+  [ "$app" = - ] || k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile- >/dev/null || true
 }
 trap 'say "FAILED before the swap: original claim and volume untouched, starting the app again"; restore' ERR
-[ "$app" = - ] || k -n argocd annotate application "$app" argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
-for w in "$@"; do reps+=("$w=$(k -n "$ns" get "$w" -o jsonpath='{.spec.replicas}')"); k -n "$ns" scale "$w" --replicas=0 >/dev/null; done
+[ "$app" = - ] || k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
+# The pause does not stop a sync that was already queued (a push to main right before
+# this restarts the app mid-copy). Wait until the first app has been idle for 20 s.
+idle=0 tries=0
+while [ "$app" != - ] && [ $idle -lt 4 ]; do
+  [ $((tries+=1)) -le 60 ] || { say "Argo app ${app%%,*} is still syncing after 5 minutes"; false; }
+  busy=$(k -n argocd get application "${app%%,*}" -o json | jq 'if .operation or .status.operationState.phase=="Running" then 1 else 0 end')
+  if [ "$busy" = 0 ]; then idle=$((idle+1)); else idle=0; fi; sleep 5
+done
+for w in "$@"; do
+  v=$(getw "$w"); reps=("$w=$v" ${reps[@]+"${reps[@]}"})
+  case $w in cronjob/*) setw "$w" true ;; *) setw "$w" 0 ;; esac
+done
 for _ in $(seq 60); do
   left=$(k -n "$ns" get pods -o json | jq -r --arg c "$pvc" '[.items[]|select(.status.phase!="Succeeded" and .status.phase!="Failed")|select(any(.spec.volumes[]?;.persistentVolumeClaim.claimName==$c))]|length')
   [ "$left" = 0 ] && break; sleep 5
 done
 [ "$left" = 0 ] || { say "pods still use the claim"; false; }
-say "stopped"
+detached "$oldpv" "$vol"
+# If Longhorn still holds the old volume (pending rebuild), copy on that node.
+held=$(k -n longhorn-system get volumes.longhorn.io "$vol" -o jsonpath='{.spec.nodeID}')
+copyon=$affinity
+case $held in ''|rke2-node-14|rke2-node-50) ;; *) copyon="nodeSelector: {kubernetes.io/hostname: $held}" ;; esac
+say "stopped${held:+, volume held on $held}"
 
 k -n "$ns" apply -f - >/dev/null <<Y
 apiVersion: batch/v1
@@ -83,13 +122,14 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
-      $affinity
+      $copyon
       containers:
         - name: copy
           image: $image
           command: [sh, -ec]
           args:
             - |
+              find /new -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} + # leftovers of a failed try
               cd /old; find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec cp -a -t /new {} +
               chown --reference=/old /new; chmod --reference=/old /new; sync
               # Owner, mode, size, link target of everything, and a checksum of every file.
@@ -103,6 +143,12 @@ spec:
         - {name: old, persistentVolumeClaim: {claimName: $pvc}}
         - {name: new, persistentVolumeClaim: {claimName: $new}}
 Y
+started=
+for _ in $(seq 80); do
+  started=$(k -n "$ns" get pods -l "job-name=$job" -o json | jq -r '.items[].status.containerStatuses[]?.state|(.running//.terminated)//empty')
+  [ -n "$started" ] && break; sleep 3
+done
+[ -n "$started" ] || { say "copy pod did not start in 4 minutes"; k -n "$ns" delete job "$job" >/dev/null; false; }
 for _ in $(seq 360); do
   s=$(k -n "$ns" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}')
   case $s in 1/*) break ;; */1) k -n "$ns" logs "job/$job" --tail=20; false ;; esac; sleep 5
@@ -110,9 +156,13 @@ done
 [ "${s%%/*}" = 1 ] || { say "copy timed out"; false; }
 say "$(k -n "$ns" logs "job/$job" --tail=1)"
 
-newpv=$(k -n "$ns" get pvc "$new" -o jsonpath='{.spec.volumeName}')
 [ "$(k -n longhorn-system get volumes.longhorn.io "$newpv" -o jsonpath='{.spec.encrypted}')" = true ] || { say "new volume is not encrypted"; false; }
 k -n "$ns" delete job "$job" --wait=true >/dev/null
+detached "$newpv" "$newpv"; detached "$oldpv" "$vol"
+
+# Nothing may have started the app again since the copy.
+for r in "${reps[@]}"; do case $r in cronjob/*) continue ;; esac
+  [ "$(getw "${r%%=*}")" = 0 ] || { say "${r%%=*} was scaled up during the copy"; false; }; done
 
 # Swap. Both PVs are Retain from here on.
 k patch pv "$oldpv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' >/dev/null
@@ -122,7 +172,9 @@ k patch pv "$oldpv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"R
 # failure leave everything stopped and paused.
 trap 'say "FAILED during the swap: app left stopped and Argo paused. Old data: PV $oldpv. Encrypted copy: PV $newpv. Bind $ns/$pvc to one of them, then scale: ${reps[*]}"' ERR
 k label pv "$oldpv" pre-encryption="$ns.$pvc" --overwrite >/dev/null
-k -n "$ns" delete pvc "$new" "$pvc" --wait=true --timeout=120s >/dev/null
+done_pods=$(k -n "$ns" get pods -o json | jq -r --arg c "$pvc" '.items[]|select(.status.phase=="Succeeded" or .status.phase=="Failed")|select(any(.spec.volumes[]?;.persistentVolumeClaim.claimName==$c))|.metadata.name')
+[ -z "$done_pods" ] || k -n "$ns" delete pod $done_pods >/dev/null
+kubectl -n "$ns" delete pvc "$new" "$pvc" --wait=true --timeout=120s >/dev/null
 [ -z "${TEST_FAIL_SWAP:-}" ]
 k patch pv "$newpv" --type=json -p '[{"op":"remove","path":"/spec/claimRef"}]' >/dev/null
 jq --arg v "$newpv" '{apiVersion,kind,metadata:{name:.metadata.name,namespace:.metadata.namespace,labels:.metadata.labels,annotations:((.metadata.annotations//{})|with_entries(select(.key|test("^(pv.kubernetes.io|volume.|kubectl.)")|not)))},spec:{accessModes:.spec.accessModes,resources:.spec.resources,storageClassName:"longhorn-encrypted",volumeName:$v}}' <<<"$j" | k apply -f - >/dev/null
@@ -130,6 +182,6 @@ for _ in $(seq 30); do [ "$(k -n "$ns" get pvc "$pvc" -o jsonpath='{.status.phas
 [ "$(k -n "$ns" get pvc "$pvc" -o jsonpath='{.status.phase}')" = Bound ]
 trap - ERR
 say "swapped to $newpv (old PV $oldpv kept)"
-for r in "${reps[@]}"; do k -n "$ns" scale "${r%%=*}" --replicas="${r##*=}" >/dev/null; done
-for r in "${reps[@]}"; do k -n "$ns" rollout status "${r%%=*}" --timeout=600s 2>&1 | tail -1; done
+for r in "${reps[@]}"; do setw "${r%%=*}" "${r##*=}"; done
+for r in "${reps[@]}"; do case $r in cronjob/*) continue ;; esac; kubectl -n "$ns" rollout status "${r%%=*}" --timeout=600s 2>&1 | tail -1; done
 say "done. Argo app $app is still paused; put storageClassName in git, then remove argocd.argoproj.io/skip-reconcile"
