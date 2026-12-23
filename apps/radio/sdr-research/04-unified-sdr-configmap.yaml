@@ -129,17 +129,38 @@ data:
     CAPTURE_SOURCE = os.getenv("CAPTURE_SOURCE", CAPTURE_ID)
     CAPTURE_DEVICE_SERIAL = os.getenv("CAPTURE_DEVICE_SERIAL", "")
     FIXED_MONITOR_ENABLED = os.getenv("FIXED_MONITOR_ENABLED", "true").lower() == "true"
+
+
+    def remove_stale_parts(directory, suffix, attempts=3, delay_sec=0.5):
+        """Delete orphaned in-progress files; never let cleanup stop capture.
+
+        Listing a network share can fail transiently (e.g. EREMOTEIO on the first
+        NFS readdir after an idle period) and succeed on an immediate retry.
+        """
+        for attempt in range(1, attempts + 1):
+            try:
+                names = os.listdir(directory)
+                break
+            except OSError as exc:
+                print(f"Stale-file scan of {directory} failed "
+                      f"({attempt}/{attempts}): {exc}", flush=True)
+                if attempt == attempts:
+                    return
+                time.sleep(delay_sec)
+        for name in names:
+            if name.endswith(suffix):
+                try:
+                    os.remove(os.path.join(directory, name))
+                except OSError:
+                    pass
+
+
     for d in (VOICE_DIR, CW_DIR, PAGER_DIR, DET_DIR):
         os.makedirs(d, exist_ok=True)
         # Clear this capture's own orphaned in-progress files from a prior crash.
         # The suffix is capture-scoped so parallel captures never touch each
         # other's live .part files.
-        for stale in os.listdir(d):
-            if stale.endswith(f".{CAPTURE_ID}.part"):
-                try:
-                    os.remove(os.path.join(d, stale))
-                except OSError:
-                    pass
+        remove_stale_parts(d, f".{CAPTURE_ID}.part")
 
     # Frequency-based output routing — directs recordings to mode-specific
     # subdirectories so downstream decoders process only relevant files.
