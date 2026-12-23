@@ -102,7 +102,11 @@ for _ in $(seq 60); do
 done
 [ "$left" = 0 ] || { say "pods still use the claim"; false; }
 detached "$oldpv" "$vol"
-say "stopped"
+# If Longhorn still holds the old volume (pending rebuild), copy on that node.
+held=$(k -n longhorn-system get volumes.longhorn.io "$vol" -o jsonpath='{.spec.nodeID}')
+copyon=$affinity
+case $held in ''|rke2-node-14|rke2-node-50) ;; *) copyon="nodeSelector: {kubernetes.io/hostname: $held}" ;; esac
+say "stopped${held:+, volume held on $held}"
 
 k -n "$ns" apply -f - >/dev/null <<Y
 apiVersion: batch/v1
@@ -118,7 +122,7 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
-      $affinity
+      $copyon
       containers:
         - name: copy
           image: $image
