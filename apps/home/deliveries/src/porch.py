@@ -25,6 +25,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import urllib.request
 from zoneinfo import ZoneInfo
 
@@ -236,10 +237,15 @@ class Porch:
 
     def __init__(self, path=None, name=None):
         self.name = name or (lambda p: p["note"] or p["sender"])
-        self.db = sqlite3.connect(path or (os.path.join(DATA_DIR, "porch.db") if DATA_DIR else ":memory:"),
-                                  check_same_thread=False, isolation_level=None)
+        self.path = path or (os.path.join(DATA_DIR, "porch.db") if DATA_DIR else ":memory:")
+        self.db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=20)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
+        # A disk sync can take seconds on the cluster's storage, and a doorbell alert must not wait
+        # for one. In WAL mode with NORMAL a write does not sync; flush() does, from the poll thread.
+        # A node crash can lose the last few minutes, but cannot corrupt the file.
+        for pragma in ("journal_mode=WAL", "synchronous=NORMAL", "wal_autocheckpoint=0"):
+            self.db.execute(f"PRAGMA {pragma}")
         self.db.executescript(SCHEMA)
 
     # -- small helpers
@@ -271,6 +277,20 @@ class Porch:
     def notice(self, now, kind, tag, title, message, quiet=True):
         self.q("INSERT INTO notices (at, kind, tag, title, message, quiet) VALUES (?,?,?,?,?,?)",
                now, kind, tag, title, message, int(quiet))
+
+    def flush(self):
+        """Copy the write-ahead log into the database, on its own connection so nothing waits."""
+        if self.path == ":memory:":
+            return
+        db = sqlite3.connect(self.path, isolation_level=None, timeout=20)
+        try:
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()
+            # The first write after a checkpoint syncs the new log. Take that wait here.
+            db.execute("INSERT INTO kv VALUES ('flushed',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (json.dumps(int(time.time())),))
+        finally:
+            db.close()
 
     # -- the camera saw a package
 

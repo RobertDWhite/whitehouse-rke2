@@ -934,6 +934,7 @@ def poll_forever():
                 now = State.updated.timestamp()
                 State.door.follow(snap["packages"], now)
                 State.door.returns_digest(amazon_returns(State.tally.feed or {}, State.updated), now)
+                State.door.flush()
             except Exception:  # the camera side must never stop the tracking
                 log("porch update failed:", traceback.format_exc())
             counts = collections.Counter(p["status"] for p in snap["packages"] if p["direction"] == "inbound")

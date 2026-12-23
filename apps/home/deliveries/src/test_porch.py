@@ -1,6 +1,9 @@
 """python3 -m unittest discover -s apps/home/deliveries/src   (all data is made up)"""
 import datetime as dt
 import json
+import os
+import sqlite3
+import tempfile
 import unittest
 
 import deliveries as d
@@ -18,6 +21,23 @@ def pkg(carrier, number, status, name="", eta="2026-12-22", window="", when=None
 
 def saw(parcels, carrier="", evidence=""):
     return lambda images: {"parcels": parcels, "carrier": carrier, "evidence": evidence} if images else None
+
+
+class OnDisk(unittest.TestCase):
+    def test_writes_go_to_the_log_and_flush_moves_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "porch.db")
+            p = porch.Porch(path)
+            self.assertEqual(p.q("PRAGMA journal_mode")[0][0], "wal")
+            self.assertEqual(p.q("PRAGMA synchronous")[0][0], 1)
+            p.put("a", 1)
+            p.flush()
+            p.put("b", 2)  # still works after a flush
+            other = sqlite3.connect(path)  # and another process can read meanwhile
+            self.assertEqual({k for k, in other.execute("SELECT key FROM kv")}, {"a", "b", "flushed"})
+            other.close()
+            p.db.close()
+            self.assertEqual(porch.Porch(path).get("b"), 2)
 
 
 class Base(unittest.TestCase):
