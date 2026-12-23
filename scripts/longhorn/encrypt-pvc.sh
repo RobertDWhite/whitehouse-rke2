@@ -68,6 +68,13 @@ restore() {
 }
 trap 'say "FAILED before the swap: original claim and volume untouched, starting the app again"; restore' ERR
 [ "$app" = - ] || k -n argocd annotate application ${app//,/ } argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
+# The pause does not stop a sync that was already queued (a push to main right before
+# this restarts the app mid-copy). Wait until no operation has run for 20 seconds.
+idle=0
+while [ "$app" != - ] && [ $idle -lt 4 ]; do
+  busy=$(for a in ${app//,/ }; do k -n argocd get application "$a" -o json; done | jq -s '[.[]|select(.operation or .status.operationState.phase=="Running")]|length')
+  if [ "$busy" = 0 ]; then idle=$((idle+1)); else idle=0; fi; sleep 5
+done
 for w in "$@"; do
   v=$(getw "$w"); reps=("$w=$v" ${reps[@]+"${reps[@]}"})
   case $w in cronjob/*) setw "$w" true ;; *) setw "$w" 0 ;; esac
@@ -100,6 +107,7 @@ spec:
           command: [sh, -ec]
           args:
             - |
+              find /new -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} + # leftovers of a failed try
               cd /old; find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec cp -a -t /new {} +
               chown --reference=/old /new; chmod --reference=/old /new; sync
               # Owner, mode, size, link target of everything, and a checksum of every file.
@@ -123,6 +131,10 @@ say "$(k -n "$ns" logs "job/$job" --tail=1)"
 newpv=$(k -n "$ns" get pvc "$new" -o jsonpath='{.spec.volumeName}')
 [ "$(k -n longhorn-system get volumes.longhorn.io "$newpv" -o jsonpath='{.spec.encrypted}')" = true ] || { say "new volume is not encrypted"; false; }
 k -n "$ns" delete job "$job" --wait=true >/dev/null
+
+# Nothing may have started the app again since the copy.
+for r in "${reps[@]}"; do case $r in cronjob/*) continue ;; esac
+  [ "$(getw "${r%%=*}")" = 0 ] || { say "${r%%=*} was scaled up during the copy"; false; }; done
 
 # Swap. Both PVs are Retain from here on.
 k patch pv "$oldpv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' >/dev/null
