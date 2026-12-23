@@ -85,6 +85,13 @@ spec:
               ttl: 604800
               redis:
                 storageSize: "5Gi"
+                # Save at most once an hour. The default saves every 5 minutes
+                # and rewrites the full dump (1+ GB) each time. When the disk
+                # filled with half-written dumps (2026-12-22) it retried
+                # nonstop, wrote 43 MB/s and refused new events. If that
+                # happens again, delete the old /data/temp-*.rdb files.
+                customConfig:
+                  - save 3600 1
 
           tolerations:
             - effect: NoSchedule
