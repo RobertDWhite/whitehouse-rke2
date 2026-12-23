@@ -1,22 +1,22 @@
 # ZeroClaw
 
-Local-only personal agent, on trial as the Hermes replacement. Matrix bot
-`@zeroclaw:white.fm`, model Qwen4 via `qwen-router`, tools from the internal MCP
+Local-only personal agent; replaced Hermes on 2026-12-23. Matrix bot
+`@zeroclaw:white.fm` and iMessage (through the BlueBubbles bridge below), model Qwen4 via `qwen-router`, tools from the internal MCP
 servers. Upstream: <https://github.com/zeroclaw-labs/zeroclaw> (Apache-2.0).
 
 ## Data sovereignty
 
 - **No cloud anywhere.** The image is compiled here from a pinned upstream commit
-  with only the agent runtime, the Matrix channel, the gateway and Prometheus
-  metrics (`images/zeroclaw/build.sh`). The SaaS tools (Composio, Google
+  with only the agent runtime, the Matrix and generic-webhook channels, the
+  gateway and Prometheus metrics (`images/zeroclaw/build.sh`). The SaaS tools (Composio, Google
   Workspace, Microsoft 365, Jira, Notion, LinkedIn), the coding-CLI bridges and
   every other chat channel are not in the binary.
 - **No internet path.** `50-networkpolicy.yaml` is default-deny (ingress only
   from the Envoy gateway, for the dashboard) with egress only
   to kube-dns, `qwen-router:8000`, Synapse `:8008` and the jetlog/tally MCP
   servers `:8080`. `51-egress-lockdown.yaml` adds a Linkerd `EgressNetwork` deny
-  for anything outside the cluster, with no exceptions (Hermes keeps one for the
-  T3 relay; this does not).
+  for anything outside the cluster, with no exceptions. The Mac mini
+  (BlueBubbles) is on the LAN, inside Linkerd's cluster networks.
 - **In-mesh, post-quantum.** The namespace is Linkerd-meshed; every hop above is
   pod-to-pod mTLS with the hybrid ML-KEM key exchange. The MCP servers and
   Synapse are reached by their Service names, never through the gateway.
@@ -81,6 +81,30 @@ For encrypted rooms, either:
 - give it a recovery key (log into the bot in Element once, Settings → Security
   → Secure Backup → generate, then set `recovery_key` in `[channels.matrix.home]`).
   It then restores room keys and cross-signing on its own after any state loss.
+
+## iMessage
+
+BlueBubbles on the Mac mini is signed into Robert's own iMessage account, so the
+bridge (`imessage-bridge/`, Python standard library, same namespace) decides
+what ZeroClaw sees:
+
+- Only Robert's own messages are forwarded, never other people's, so ZeroClaw
+  never answers a contact as him.
+- Everything he writes in his note-to-self chat is forwarded. In any other chat,
+  only messages starting with `zc` are forwarded (prefix stripped).
+- Replies go only to a chat he triggered in the last 30 minutes. The bridge
+  drops the echo of its own sends.
+
+Flow: BlueBubbles -> `http://10.99.5.130:8080/bluebubbles?token=...` (LAN
+LoadBalancer, Linkerd `Server` `imessage-bridge-lan` unauthenticated, NetworkPolicy
+admits only 10.100.0.70) -> HMAC-signed POST to ZeroClaw's webhook channel
+`webhook.imessage` on :8091 as sender `robert` (peer group `owner-imessage`) ->
+ZeroClaw POSTs replies to the bridge's `/send` (Bearer token) -> BlueBubbles
+`/api/v1/message/text` (AppleScript). The bridge re-registers its BlueBubbles
+webhook every 10 minutes. Secrets (BlueBubbles password, the three tokens and
+Robert's iMessage addresses) are in `imessage-bridge/secret.sops.yaml`; the send
+token and HMAC secret are also in ZeroClaw's `[channels.webhook.imessage]`.
+Text only: attachments arrive as a note.
 
 ## Dashboard
 

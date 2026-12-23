@@ -18,9 +18,10 @@ IMAGE=registry.internal.white.fm/zeroclaw
 #   docker buildx imagetools inspect gcr.io/distroless/cc-debian13:nonroot
 BASE=gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
-# agent loop + memory + MCP client (agent-runtime), Matrix, the gateway and its
+# agent loop + memory + MCP client (agent-runtime), Matrix, the generic webhook
+# channel (iMessage via the BlueBubbles bridge), the gateway and its
 # dashboard, Prometheus metrics, config schema export. Nothing else.
-FEATURES="--no-default-features --features agent-runtime,channel-matrix,gateway,observability-prometheus,schema-export"
+FEATURES="--no-default-features --features agent-runtime,channel-matrix,channel-webhook,gateway,observability-prometheus,schema-export"
 
 BUILDER_ARGS=()
 [[ -n "${1:-}" ]] && BUILDER_ARGS=(--builder "$1")
@@ -34,7 +35,9 @@ git -C "$SRC" checkout -q FETCH_HEAD
 [[ "$(git -C "$SRC" rev-parse HEAD)" == "$COMMIT" ]] || { echo "commit mismatch" >&2; exit 1; }
 
 BASE_DIGEST=${BASE##*:}
-TAG="$VERSION-${COMMIT:0:7}-min-base${BASE_DIGEST:0:8}"
+# The tag names the feature set too, so a rebuild with other features never
+# reuses an older tag.
+TAG="$VERSION-${COMMIT:0:7}-min-webhook-base${BASE_DIGEST:0:8}"
 docker buildx build "${BUILDER_ARGS[@]}" \
   --platform linux/amd64 \
   --target release \

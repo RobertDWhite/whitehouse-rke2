@@ -7,6 +7,7 @@
 #   - mcp-gateway (:8080), the in-cluster mcpproxy with every self-hosted MCP server
 #   - Speaches (riffado:8000) and Kokoro (kokoro:8880) for speech in and out
 #   - the Qwen3 embeddings service (graph/embeddings :8080) for memory search
+#   - the iMessage bridge (imessage-bridge :8080) for replies to BlueBubbles
 #   - the Envoy gateway (:10443) for https://matrix.white.fm, where the Matrix
 #     SDK lands after Synapse's well-known; still inside the house
 # Every hop is inside the Linkerd mesh (mTLS with the hybrid PQ key exchange).
@@ -128,6 +129,14 @@ spec:
       ports:
         - port: 8080
           protocol: TCP
+    # iMessage bridge (imessage-bridge/): replies go to BlueBubbles through it.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: imessage-bridge
+      ports:
+        - port: 8080
+          protocol: TCP
     # In-cluster MCP gateway (apps/ai/mcp-gateway): all self-hosted tools.
     - to:
         - namespaceSelector:
@@ -174,4 +183,79 @@ spec:
               kubernetes.io/metadata.name: envoy-gateway-system
       ports:
         - port: 42617
+          protocol: TCP
+
+---
+# iMessage bridge -> ZeroClaw's webhook channel.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-imessage-bridge
+  namespace: zeroclaw
+spec:
+  podSelector:
+    matchLabels:
+      app: zeroclaw
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: imessage-bridge
+      ports:
+        - port: 8091
+          protocol: TCP
+
+---
+# The bridge itself: BlueBubbles on the Mac mini (10.100.0.70) calls in through
+# the LoadBalancer (source IP kept by externalTrafficPolicy Local) and ZeroClaw
+# posts replies; it calls out to BlueBubbles (:1234) and ZeroClaw (:8091).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: imessage-bridge
+  namespace: zeroclaw
+spec:
+  podSelector:
+    matchLabels:
+      app: imessage-bridge
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.100.0.70/32
+        - podSelector:
+            matchLabels:
+              app: zeroclaw
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 10.100.0.70/32
+      ports:
+        - port: 1234
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: zeroclaw
+      ports:
+        - port: 8091
           protocol: TCP
