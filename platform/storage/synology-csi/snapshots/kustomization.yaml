@@ -4,7 +4,28 @@ namespace: synology-csi
 resources:
   - https://raw.githubusercontent.com/SynologyOpenSource/synology-csi/v1.3.1/deploy/kubernetes/v1.20/snapshotter/snapshotter.yaml
   - 61-volumesnapshotclass.yaml
+# See ../base/kustomization.yaml for why these are pinned here.
+images:
+  - name: synology/synology-csi
+    newTag: v1.3.1
+    digest: sha256:8aa84848187648a65c899f54e96061d3f22cdba0ad8926d770b431d4b274406f
+  - name: registry.k8s.io/sig-storage/csi-snapshotter
+    newTag: v8.7.1
+    digest: sha256:b534b99edb61a5f95e297da8e2a133d36e27ad098e2f643393986e86f093d425
 patches:
+  # csi-snapshotter v5+ patches VolumeSnapshotContents instead of only updating
+  # them. Group snapshots are left without permissions: Synology does not
+  # support them, and the sidecar turns the feature off when it can't list them.
+  - target:
+      kind: ClusterRole
+      name: synology-csi-snapshotter-role
+    patch: |-
+      - op: add
+        path: /rules/-
+        value:
+          apiGroups: ["snapshot.storage.k8s.io"]
+          resources: ["volumesnapshotcontents", "volumesnapshotcontents/status"]
+          verbs: ["patch"]
   # The controller and snapshotter only talk to DSM's HTTPS API and the
   # Kubernetes API, so they don't need the host network. Off it, they can
   # run in the Linkerd mesh.
