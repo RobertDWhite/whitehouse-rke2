@@ -11,3 +11,20 @@ spec:
   resources:
     requests:
       storage: 333Gi
+---
+# Encrypted replacement for loki-data, in use since 2026-12-24. loki-data stays
+# until its logs are copied over.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: loki-data-encrypted
+  namespace: observability
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-encrypted-logs
+  resources:
+    requests:
+      storage: 200Gi
