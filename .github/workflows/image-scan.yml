@@ -1,0 +1,127 @@
+name: image-scan
+# Trivy checks for container images.
+#   pr:     changed Dockerfiles (config + final base image) and images newly
+#           referenced by manifests; fails on fixable CRITICAL findings or an
+#           end-of-life base OS.
+#   weekly: every ghcr.io/robertdwhite image the manifests deploy; the report
+#           goes into one tracking issue (label: image-scan) that is updated
+#           in place. registry.internal.white.fm is not reachable from
+#           GitHub-hosted runners, so internal images are not scanned here.
+on:
+  pull_request:
+    paths:
+      - '**/Dockerfile'
+      - '**/Dockerfile.*'
+      - '**/*.Dockerfile'
+      - '**/*.yaml'
+      - '**/*.yml'
+      - 'scripts/image-scan/**'
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-scan-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_VERSION: v0.77.0
+
+jobs:
+  pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          cache: true
+
+      # Optional: a token with read:packages lets Trivy pull the private
+      # ghcr.io/robertdwhite packages (public ones scan without it). docker
+      # login keeps the credential scoped to ghcr.io.
+      - name: Log in to ghcr.io (read-only)
+        env:
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+        run: |
+          if [ -n "${GHCR_READ_TOKEN}" ]; then
+            echo "${GHCR_READ_TOKEN}" | docker login ghcr.io -u robertdwhite --password-stdin
+          else
+            echo "GHCR_READ_TOKEN not set; private packages will be reported as not scanned."
+          fi
+
+      - name: Scan changed Dockerfiles and newly referenced images
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q python3-yaml; }
+          bash scripts/image-scan/scan-changed.sh "$BASE_REF"
+
+  weekly:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          cache: true
+
+      # Optional: a token with read:packages lets Trivy pull the private
+      # ghcr.io/robertdwhite packages (public ones scan without it). docker
+      # login keeps the credential scoped to ghcr.io.
+      - name: Log in to ghcr.io (read-only)
+        env:
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+        run: |
+          if [ -n "${GHCR_READ_TOKEN}" ]; then
+            echo "${GHCR_READ_TOKEN}" | docker login ghcr.io -u robertdwhite --password-stdin
+          else
+            echo "GHCR_READ_TOKEN not set; private packages will be reported as not scanned."
+          fi
+
+      - name: Scan ghcr.io/robertdwhite images
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q python3-yaml; }
+          python3 scripts/image-scan/list-images.py --prefix ghcr.io/robertdwhite/ > images.txt
+          echo "Images: $(wc -l < images.txt)"
+          python3 scripts/image-scan/weekly-report.py < images.txt > report.md
+          {
+            echo
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} ($(date -u +%Y-%m-%d))"
+          } >> report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh label create image-scan --color B60205 \
+            --description "Weekly Trivy scan of deployed images" 2>/dev/null || true
+          title="Weekly image scan: ghcr.io/robertdwhite"
+          number="$(gh issue list --label image-scan --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --title "$title" --body-file report.md
+            echo "Updated issue #$number"
+          else
+            gh issue create --title "$title" --label image-scan --body-file report.md
+          fi

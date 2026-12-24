@@ -364,6 +364,64 @@
       "prBodyNotes": [
         "After merging, rebuild `registry.internal.white.fm/yopass` from `images/yopass` (see its README; check that upstream's `server/src/license.rs` still embeds `license_public.pem`), then bump `newTag` and `digest` in `apps/misc/yopass/kustomization.yaml`."
       ]
+    },
+    {
+      "description": "LinuxServer tags are <upstream version>-ls<build> (6.4.4.10685-ls325, 1.30.4-ls327, v1.6.2-ls371). Docker versioning cannot order the -lsNNN suffix, so new ls builds of the same upstream version were missed. Parse the upstream version as major.minor.patch(.build) and the ls number as the revision. lazylibrarian uses version-<commit> tags and keeps default versioning.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "lscr.io/linuxserver/**",
+        "!lscr.io/linuxserver/lazylibrarian"
+      ],
+      "versioning": "regex:^v?(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?-ls(?<revision>\\d+)$"
+    },
+    {
+      "description": "sdr-enthusiasts images publish latest-build-NNN tags; treat the build number as the version so newer builds sort correctly.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/sdr-enthusiasts/**"
+      ],
+      "versioning": "regex:^latest-build-(?<major>\\d+)$"
+    },
+    {
+      "description": "One grouped PR for container patch and digest updates (a new -lsNNN build of the same upstream version counts as a patch). Minor and major updates keep their existing groups. Deployed images are not automerged: merging rolls them out through Argo CD.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchManagers": [
+        "kustomize",
+        "custom.regex"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "digest"
+      ],
+      "groupName": "Container patch and digest updates"
+    },
+    {
+      "description": "Dockerfile FROM lines (including ARG image defaults): pin to digests and keep the digests current, so rebuilds pick up patched base layers.",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "pinDigests": true,
+      "groupName": "Dockerfile base images"
+    },
+    {
+      "description": "Dockerfile base-image digest, pin and patch updates are automerged: they only change build inputs here. Nothing is deployed until the image is rebuilt and the manifest is repinned by hand.",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "automerge": true,
+      "groupName": "Dockerfile base image digests and patches"
     }
   ],
   "hostRules": [
