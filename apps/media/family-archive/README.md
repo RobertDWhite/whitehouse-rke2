@@ -5,7 +5,8 @@ albums, letters and cards, going back several generations. It has its own
 database, Redis, users, people and face groups, so nothing mixes with the main
 library in `apps/media/immich`.
 
-https://archive.internal.white.fm (internal only, Immich's own login)
+- https://archive.internal.white.fm: Immich (internal only, its own login)
+- https://family.internal.white.fm: the family app, same accounts (`90-app.yaml`)
 
 ## What is shared and what is not
 
@@ -16,6 +17,7 @@ https://archive.internal.white.fm (internal only, Immich's own login)
 | Scans | Synology share `FamilyArchive` (`/volume2/FamilyArchive`), PVs in `platform/storage/storage/family-archive` |
 | Catalog (dates, evidence, transcribed writing) | own Postgres `catalog-postgres`, not Immich's |
 | Ingest worker | `85-ingest.yaml`, source `git.internal.white.fm/robert/family-archive` |
+| Family app | `90-app.yaml`, same image as the ingest worker; share mounted read-only |
 | Vision model | `qwen-flash` on the GB10, then `qwen-router`; nothing leaves the network |
 | Machine learning (faces, CLIP, OCR) | the main Immich's GPU service `immich-machine-learning.immich` |
 
@@ -46,6 +48,14 @@ of `Personal` to the Mac, which can't hold hundreds of GB of TIFFs. Only
 - Date and caption fixes made in Immich go into the `.xmp` and are never overwritten.
   That needs a writable mount: on a read-only one Immich drops them silently.
   Immich mounts only `Library`, so it can't touch `Originals`.
+
+## Naming faces
+
+Immich finds and groups the faces. The app reads them every two minutes, suggests
+people from the family tree, and sends names and dates decided there back to Immich.
+The tree is a GEDCOM file loaded in the app's Settings and kept in the catalog, not
+here: this repository is public. The app's API key (`family-app` in the admin's
+account) can read assets and faces and change names, dates and tags. It can't delete.
 
 ## Settings kept here, not in the web UI
 
