@@ -1,0 +1,71 @@
+# The FamilyArchive share on the Synology (volume 2). Two views of it:
+# - family-archive-share: everything, for the ingest worker and catalog backup.
+# - family-archive-library: only Library (viewing copies + sidecars), for Immich,
+#   so Immich can never reach the original scans.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-family-archive-share
+spec:
+  capacity:
+    storage: 4Ti
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - nfsvers=4.1
+  nfs:
+    server: 10.100.1.20
+    path: /volume2/FamilyArchive
+  claimRef:
+    name: family-archive-share
+    namespace: family-archive
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: family-archive-share
+  namespace: family-archive
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: pv-family-archive-share
+  resources:
+    requests:
+      storage: 4Ti
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-family-archive-library
+spec:
+  capacity:
+    storage: 4Ti
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - nfsvers=4.1
+  nfs:
+    server: 10.100.1.20
+    path: /volume2/FamilyArchive/Library
+  claimRef:
+    name: family-archive-library
+    namespace: family-archive
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: family-archive-library
+  namespace: family-archive
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: pv-family-archive-library
+  resources:
+    requests:
+      storage: 4Ti

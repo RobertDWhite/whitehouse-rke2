@@ -1,0 +1,103 @@
+# The archive's own catalog: one row per scanned item, with its files, date range,
+# evidence and transcribed writing. Separate from Immich's database, so an Immich
+# upgrade can't touch it and the walkthrough app can build on it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-postgres
+  namespace: family-archive
+spec:
+  clusterIP: None
+  selector:
+    app: catalog-postgres
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: catalog-postgres
+  namespace: family-archive
+spec:
+  serviceName: catalog-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: catalog-postgres
+  template:
+    metadata:
+      labels:
+        app: catalog-postgres
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-10, rke2-node-50]
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: archive
+            - name: POSTGRES_DB
+              value: archive
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: ingest-env, key: CATALOG_PASSWORD}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, archive, -d, archive]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: [pg_isready, -U, archive, -d, archive]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: run
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+        annotations:
+          argocd.argoproj.io/sync-options: Delete=false
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: longhorn-encrypted
+        resources:
+          requests:
+            storage: 10Gi
