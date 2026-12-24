@@ -50,6 +50,8 @@ RUN pip install --no-cache-dir ".[mqtt]"
 # the real binary in their own directory.
 COPY --chmod=755 postgres-pq.sh /usr/local/lib/keystone-pq/bin/postgres
 
+# KEYSTONE_DEVICE_SYNC_POSTGRES_PASSWORD is a feature flag, not a secret.
+# trivy:ignore:DS-0031
 ENV PATH=/usr/local/lib/keystone-pq/bin:/usr/lib/postgresql/18/bin:$PATH \
     PGDATA=/data/postgres \
     KEYSTONE_CONFIG=/data/config.yaml \

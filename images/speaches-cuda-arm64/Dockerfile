@@ -12,7 +12,7 @@
 #     -t registry.internal.white.fm/speaches:0.8.3-cuda-ct2-4.9.4-sm121 images/speaches-cuda-arm64
 
 ARG SPEACHES_IMAGE=ghcr.io/speaches-ai/speaches:0.8.3-cuda@sha256:9abc6968a883e77ead9286c38a6ccf3139dcad518b783deeebb7be2ced50e972
-ARG CUDA_DEVEL_IMAGE=nvidia/cuda:13.5.1-cudnn-devel-ubuntu24.04
+ARG CUDA_DEVEL_IMAGE=nvidia/cuda:13.5.1-cudnn-devel-ubuntu24.04@sha256:4911635169eb95f61de7336c29d8cef4990505b423491c45c0a6c3518d8c37ef
 ARG CT2_VERSION=4.9.4
 # GB10 is compute capability 12.1; CUDA 12.9 is the first toolkit that targets it.
 ARG CUDA_ARCHS=121
@@ -69,7 +69,7 @@ COPY --from=ct2 /opt/ct2/lib/ /usr/local/lib/
 RUN ldconfig
 COPY --from=wheel /wheels /tmp/wheels
 USER ubuntu
-RUN uv pip install --python /home/ubuntu/speaches/.venv/bin/python --no-deps --reinstall /tmp/wheels/ctranslate2-*.whl \
+RUN uv pip install --no-cache --python /home/ubuntu/speaches/.venv/bin/python --no-deps --reinstall /tmp/wheels/ctranslate2-*.whl \
  && /home/ubuntu/speaches/.venv/bin/python -c "import ctranslate2; print('ctranslate2', ctranslate2.__version__)"
 USER root
 RUN rm -rf /tmp/wheels

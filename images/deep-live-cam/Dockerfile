@@ -9,7 +9,7 @@
 #
 # CUDA: node-50 runs driver 580 (CUDA 13.0). onnxruntime-gpu 1.30 and the cu132
 # torch wheels rely on CUDA minor-version compatibility on that driver.
-FROM nvidia/cuda:13.5.1-cudnn-runtime-ubuntu24.04
+FROM nvidia/cuda:13.5.1-cudnn-runtime-ubuntu24.04@sha256:a655819abc3a2bc27eeecc98cab0afb8f0bcca70bdf4a2fdad47d91430d740dc
 
 ARG DLC_COMMIT=813910c33ee3a16b4065544c95369ad75c16e24f
 ARG FILEBROWSER_VERSION=v2.63.23

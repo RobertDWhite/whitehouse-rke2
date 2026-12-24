@@ -12,7 +12,7 @@
 #                  --build-arg APP_IMAGE=registry.internal.white.fm/keeptrack:<ver> .
 ARG APP_IMAGE=registry.internal.white.fm/keeptrack:12.1.3
 
-FROM node:26-alpine AS builder
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 WORKDIR /app
 RUN apk add --no-cache python3 make g++
 COPY . .
