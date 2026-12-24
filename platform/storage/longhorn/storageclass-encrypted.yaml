@@ -29,30 +29,3 @@ parameters:
   csi.storage.k8s.io/node-publish-secret-namespace: longhorn-system
   csi.storage.k8s.io/node-expand-secret-name: longhorn-crypto
   csi.storage.k8s.io/node-expand-secret-namespace: longhorn-system
----
-# One-replica class for Velero data-mover clones of longhorn-encrypted snapshots.
-# A clone of a LUKS volume has to be opened with the same key.
-apiVersion: storage.k8s.io/v1
-kind: StorageClass
-metadata:
-  name: longhorn-velero-backup-encrypted
-provisioner: driver.longhorn.io
-reclaimPolicy: Delete
-allowVolumeExpansion: true
-volumeBindingMode: Immediate
-parameters:
-  encrypted: "true"
-  dataEngine: v1
-  fsType: ext4
-  numberOfReplicas: "1"
-  staleReplicaTimeout: "30"
-  dataLocality: disabled
-  disableRevisionCounter: "true"
-  csi.storage.k8s.io/provisioner-secret-name: longhorn-crypto
-  csi.storage.k8s.io/provisioner-secret-namespace: longhorn-system
-  csi.storage.k8s.io/node-stage-secret-name: longhorn-crypto
-  csi.storage.k8s.io/node-stage-secret-namespace: longhorn-system
-  csi.storage.k8s.io/node-publish-secret-name: longhorn-crypto
-  csi.storage.k8s.io/node-publish-secret-namespace: longhorn-system
-  csi.storage.k8s.io/node-expand-secret-name: longhorn-crypto
-  csi.storage.k8s.io/node-expand-secret-namespace: longhorn-system

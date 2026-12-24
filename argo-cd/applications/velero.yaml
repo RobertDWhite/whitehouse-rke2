@@ -124,13 +124,16 @@ spec:
                     },
                     "prepareQueueLength": 6,
                     "backupPVC": {
-                      "longhorn": {"storageClass": "longhorn-velero-backup"},
-                      "longhorn-2": {"storageClass": "longhorn-velero-backup"},
-                      "longhorn-single": {"storageClass": "longhorn-velero-backup"},
-                      "longhorn-retain": {"storageClass": "longhorn-velero-backup"},
-                      "longhorn-static": {"storageClass": "longhorn-velero-backup"},
-                      "longhorn-immich-db": {"storageClass": "longhorn-velero-backup"},
-                      "longhorn-encrypted": {"storageClass": "longhorn-velero-backup-encrypted"}
+                      "longhorn": {"storageClass": "longhorn-velero-clone"},
+                      "longhorn-2": {"storageClass": "longhorn-velero-clone"},
+                      "longhorn-single": {"storageClass": "longhorn-velero-clone"},
+                      "longhorn-retain": {"storageClass": "longhorn-velero-clone"},
+                      "longhorn-static": {"storageClass": "longhorn-velero-clone"},
+                      "longhorn-immich-db": {"storageClass": "longhorn-velero-clone"},
+                      "longhorn-encrypted": {"storageClass": "longhorn-velero-clone-encrypted"},
+                      "longhorn-deep-live-cam-encrypted": {"storageClass": "longhorn-velero-clone-deep-live-cam"},
+                      "longhorn-forgejo-encrypted": {"storageClass": "longhorn-velero-clone-forgejo"},
+                      "longhorn-zeroclaw-encrypted": {"storageClass": "longhorn-velero-clone-zeroclaw"}
                     }
                   }
 
@@ -161,6 +164,9 @@ spec:
                 effect: NoSchedule
             extraArgs:
               - --node-agent-configmap=velero-node-agent-config
+              # Copying a clone (up to 100Gi) has to finish inside this; the
+              # 30m default failed the bigger volumes every night.
+              - --data-mover-prepare-timeout=90m
             resources:
               requests:
                 cpu: 500m

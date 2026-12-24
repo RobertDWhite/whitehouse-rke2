@@ -2,17 +2,135 @@
 # in velero-node-agent-config). v1-engine volumes cannot linked-clone, so every
 # clone is a full copy; one replica keeps that copy to a single write. The
 # clone is deleted when its DataUpload finishes.
+#
+# nodeSelector puts the clones on node-10's NVMe. Without it Longhorn picked the
+# emptiest disk, node-14's 6 TB hard drive, every time: it sat at 100% all
+# night, clones ran out of time (13-21 failed volumes a night) and live volumes
+# lost replicas (2026-12-24). The node tag is set by hand, not by GitOps:
+#   kubectl -n longhorn-system patch nodes.longhorn.io rke2-node-10 \
+#     --type=merge -p '{"spec":{"tags":["velero-clone"]}}'
+# Use a node tag, not a disk tag: allowEmptyDiskSelectorVolume is false, so a
+# tagged disk stops taking ordinary volumes.
+#
+# A clone of a LUKS volume has to be opened with the source's key, so each
+# encrypted class needs its own clone class here, plus a backupPVC entry in
+# argo-cd/applications/velero.yaml and a line in velero/volume-policy.yaml.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
-  name: longhorn-velero-backup
+  name: longhorn-velero-clone
 provisioner: driver.longhorn.io
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 allowVolumeExpansion: false
 parameters:
   numberOfReplicas: "1"
+  nodeSelector: velero-clone
   dataLocality: disabled
   staleReplicaTimeout: "30"
   fsType: ext4
   dataEngine: v1
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-velero-clone-encrypted
+provisioner: driver.longhorn.io
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: false
+parameters:
+  numberOfReplicas: "1"
+  nodeSelector: velero-clone
+  dataLocality: disabled
+  staleReplicaTimeout: "30"
+  fsType: ext4
+  dataEngine: v1
+  encrypted: "true"
+  disableRevisionCounter: "true"
+  csi.storage.k8s.io/provisioner-secret-name: longhorn-crypto
+  csi.storage.k8s.io/provisioner-secret-namespace: longhorn-system
+  csi.storage.k8s.io/node-stage-secret-name: longhorn-crypto
+  csi.storage.k8s.io/node-stage-secret-namespace: longhorn-system
+  csi.storage.k8s.io/node-publish-secret-name: longhorn-crypto
+  csi.storage.k8s.io/node-publish-secret-namespace: longhorn-system
+  csi.storage.k8s.io/node-expand-secret-name: longhorn-crypto
+  csi.storage.k8s.io/node-expand-secret-namespace: longhorn-system
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-velero-clone-deep-live-cam
+provisioner: driver.longhorn.io
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: false
+parameters:
+  numberOfReplicas: "1"
+  nodeSelector: velero-clone
+  dataLocality: disabled
+  staleReplicaTimeout: "30"
+  fsType: ext4
+  dataEngine: v1
+  encrypted: "true"
+  disableRevisionCounter: "true"
+  csi.storage.k8s.io/provisioner-secret-name: deep-live-cam-volume-key
+  csi.storage.k8s.io/provisioner-secret-namespace: deep-live-cam
+  csi.storage.k8s.io/node-stage-secret-name: deep-live-cam-volume-key
+  csi.storage.k8s.io/node-stage-secret-namespace: deep-live-cam
+  csi.storage.k8s.io/node-publish-secret-name: deep-live-cam-volume-key
+  csi.storage.k8s.io/node-publish-secret-namespace: deep-live-cam
+  csi.storage.k8s.io/node-expand-secret-name: deep-live-cam-volume-key
+  csi.storage.k8s.io/node-expand-secret-namespace: deep-live-cam
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-velero-clone-forgejo
+provisioner: driver.longhorn.io
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: false
+parameters:
+  numberOfReplicas: "1"
+  nodeSelector: velero-clone
+  dataLocality: disabled
+  staleReplicaTimeout: "30"
+  fsType: ext4
+  dataEngine: v1
+  encrypted: "true"
+  disableRevisionCounter: "true"
+  csi.storage.k8s.io/provisioner-secret-name: forgejo-volume-key
+  csi.storage.k8s.io/provisioner-secret-namespace: forgejo
+  csi.storage.k8s.io/node-stage-secret-name: forgejo-volume-key
+  csi.storage.k8s.io/node-stage-secret-namespace: forgejo
+  csi.storage.k8s.io/node-publish-secret-name: forgejo-volume-key
+  csi.storage.k8s.io/node-publish-secret-namespace: forgejo
+  csi.storage.k8s.io/node-expand-secret-name: forgejo-volume-key
+  csi.storage.k8s.io/node-expand-secret-namespace: forgejo
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-velero-clone-zeroclaw
+provisioner: driver.longhorn.io
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: false
+parameters:
+  numberOfReplicas: "1"
+  nodeSelector: velero-clone
+  dataLocality: disabled
+  staleReplicaTimeout: "30"
+  fsType: ext4
+  dataEngine: v1
+  encrypted: "true"
+  disableRevisionCounter: "true"
+  csi.storage.k8s.io/provisioner-secret-name: zeroclaw-volume-key
+  csi.storage.k8s.io/provisioner-secret-namespace: zeroclaw
+  csi.storage.k8s.io/node-stage-secret-name: zeroclaw-volume-key
+  csi.storage.k8s.io/node-stage-secret-namespace: zeroclaw
+  csi.storage.k8s.io/node-publish-secret-name: zeroclaw-volume-key
+  csi.storage.k8s.io/node-publish-secret-namespace: zeroclaw
+  csi.storage.k8s.io/node-expand-secret-name: zeroclaw-volume-key
+  csi.storage.k8s.io/node-expand-secret-namespace: zeroclaw
