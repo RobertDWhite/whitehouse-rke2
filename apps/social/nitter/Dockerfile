@@ -2,8 +2,14 @@ FROM nimlang/nim:2.2.4-alpine AS build
 
 RUN apk add --no-cache git libsass-dev sassc openssl-dev pcre-dev
 
+# Pin the upstream commit so rebuilds are reproducible. Bump deliberately.
+ARG NITTER_REF=145ca9eb68d195a74598ae39a4d6da002b252c38
+
 WORKDIR /src
-RUN git clone --depth 1 https://github.com/zedeus/nitter.git .
+RUN git init -q . && \
+    git remote add origin https://github.com/zedeus/nitter.git && \
+    git fetch -q --depth 1 origin "${NITTER_REF}" && \
+    git checkout -q FETCH_HEAD
 
 RUN nimble build -y -d:release -d:nimPreviewHashRef && \
     nimble scss && \
