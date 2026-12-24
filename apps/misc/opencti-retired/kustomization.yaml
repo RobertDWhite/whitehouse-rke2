@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# OpenCTI was removed from Git on 2026-03-02 (OpenCTI -> MISP), but its
+# workloads were left running in the opencti namespace with no Argo app.
+# This app only pins replicas to 0. Manifests are partial on purpose: they are
+# server-side applied, so Argo owns spec.replicas and nothing else. PVCs,
+# Secrets, Services and ConfigMaps are not listed and are left untouched.
+#
+# The patches are .json, not .yaml, so CI's kubeconform (which only collects
+# *.yaml) does not reject them for missing selector/template.
+#
+# Do not rename this app to "opencti": the orphaned objects still carry the
+# old "opencti:" tracking id and would show up as prunable resources.
+resources:
+  - deployment-opencti-server.json
+  - deployment-opencti-worker.json
+  - deployment-opencti-minio.json
+  - statefulset-opencti-opensearch.json
+  - statefulset-opencti-rabbitmq.json
+  - statefulset-opencti-redis.json

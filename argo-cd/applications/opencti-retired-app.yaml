@@ -1,0 +1,32 @@
+# Keeps the orphaned OpenCTI stack scaled to zero. See
+# apps/misc/opencti-retired/kustomization.yaml.
+#
+# - prune is off, so removing a manifest here never deletes a workload.
+# - No resources-finalizer, so deleting this Application leaves the workloads
+#   (and all PVCs) in place.
+# - ServerSideApply + ServerSideDiff let the partial manifests patch only
+#   spec.replicas on the existing objects.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opencti-retired
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: apps
+  source:
+    repoURL: git@github.com:RobertDWhite/whitehouse-rke2.git
+    targetRevision: main
+    path: apps/misc/opencti-retired
+    kustomize: {}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: opencti
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - Validate=false
