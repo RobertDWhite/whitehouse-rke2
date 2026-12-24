@@ -27,7 +27,7 @@ COPY license_public.pem ./src/license_public.pem
 ARG VERSION=17.1.0
 RUN YOPASS_VERSION="${VERSION}" cargo build --release --locked --bin yopass-server
 
-FROM node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 AS website
+FROM node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS website
 COPY --from=src /website /website
 WORKDIR /website
 RUN yarn install --frozen-lockfile --network-timeout 600000 && yarn build
