@@ -28,7 +28,7 @@ spec:
               {"health_check":true}
               {"namespace":["", "kube-system", "tetragon"]}
             fieldFilters: |-
-              {"fields":"process.environ,parent.environ","action":"EXCLUDE"}
+              {"fields":"process.environ,parent.environ,parent.cap,parent.process_credentials,parent.cwd","action":"EXCLUDE"}
             enableProcessCred: true
           tolerations:
             - operator: Exists
@@ -53,6 +53,8 @@ spec:
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true
+      # Diff through dry-run apply so CRD-defaulted fields aren't drift.
+      - ServerSideDiff=true
     managedNamespaceMetadata:
       labels:
         pod-security.kubernetes.io/enforce: privileged

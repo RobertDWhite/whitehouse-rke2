@@ -16,6 +16,11 @@ data:
       # like "topk by (domain)" over the Technitium query stream — *.white.fm
       # alone runs ~1k–3k distinct domains per hour.
       max_query_series: 10000
+      # Default 5000 active streams. kube-audit alone holds ~1.1k; on
+      # 2026-12-24 the runtime security agents pushed the total over and Loki
+      # rejected every new stream (429 "maximum active stream limit"), which
+      # silently drops logs from any newly started pod.
+      max_global_streams_per_user: 15000
       # How long logs are kept before the compactor deletes them. Without a
       # retention_period Loki keeps everything forever; the 333Gi PVC reached
       # 90%, which trips Loki's WAL disk guard, flips the ingester read-only
