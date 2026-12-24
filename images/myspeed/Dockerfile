@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.29
+# syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # MySpeed 1.0.9 rebuilt from the pinned upstream tag on a supported base.
 #
 # The published germannewsmaker/myspeed:1.0.9 image is node:18-alpine on
