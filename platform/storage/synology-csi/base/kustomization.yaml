@@ -9,7 +9,46 @@ resources:
   - https://raw.githubusercontent.com/SynologyOpenSource/synology-csi/v1.3.1/deploy/kubernetes/v1.20/node.yml
 generators:
   - ksops.yaml
+# The upstream v1.3.1 manifests still name the 2021 sidecars (Debian 10, end of
+# life). Pin current sig-storage releases (tag plus digest) instead.
+# synology/synology-csi stays on v1.3.1: v1.4.x is published for amd64 only,
+# and the node plugin also runs on arm64 node-10.
+images:
+  - name: synology/synology-csi
+    newTag: v1.3.1
+    digest: sha256:8aa84848187648a65c899f54e96061d3f22cdba0ad8926d770b431d4b274406f
+  - name: registry.k8s.io/sig-storage/csi-provisioner
+    newTag: v6.4.1
+    digest: sha256:9e76a2c599ffd7a66f08feeb62ddec61e3545eaa442f8f8f6a495569c0b06829
+  - name: registry.k8s.io/sig-storage/csi-attacher
+    newTag: v4.13.1
+    digest: sha256:b398d0f5a30202b5261412023b24057bc5a493d8b2b5dad25ebf5c89966e1559
+  - name: registry.k8s.io/sig-storage/csi-resizer
+    newTag: v2.3.1
+    digest: sha256:d5b040c2f6ffb25127169feeb845aaf1fa3279e510d71fbebe386b5becc625cc
+  - name: registry.k8s.io/sig-storage/csi-node-driver-registrar
+    newTag: v2.18.1
+    digest: sha256:f847fb218cdf1d0f0fa79772ca6f46e11d25635eb49c06efb5dccd00b5245ef5
 patches:
+  # Newer sidecars need a few more permissions than the upstream v1.3.1 role
+  # grants: csi-provisioner watches and updates VolumeSnapshots, and
+  # csi-resizer (and csi-provisioner v6) read VolumeAttributesClasses.
+  - target:
+      kind: ClusterRole
+      name: synology-csi-controller-role
+    patch: |-
+      - op: add
+        path: /rules/-
+        value:
+          apiGroups: ["snapshot.storage.k8s.io"]
+          resources: ["volumesnapshots"]
+          verbs: ["watch", "update"]
+      - op: add
+        path: /rules/-
+        value:
+          apiGroups: ["storage.k8s.io"]
+          resources: ["volumeattributesclasses"]
+          verbs: ["get", "list", "watch"]
   # node-10 is tainted dedicated=llm:NoSchedule; the CSI node plugin must still run there.
   - target:
       kind: DaemonSet
