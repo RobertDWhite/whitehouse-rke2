@@ -41,6 +41,8 @@ of `Personal` to the Mac, which can't hold hundreds of GB of TIFFs. Only
 
 - A front, its back (`_b`) and FastFoto's enhanced copy (`_a`) are one item.
   Only the front goes to Immich; the writing on the back is in its caption.
+- Flatbed scans with consecutive numbers are compared by the vision model. A clear front
+  and back are joined; unclear ones become a question in the app ("Fronts and backs").
 - Dates are ranges with a reason. Immich gets the middle of the range and a tag:
   `Date/From label`, `Date/Written on item`, `Date/Estimated`, `Date/Needs a date`.
   Estimates from looks alone can be a decade out.
