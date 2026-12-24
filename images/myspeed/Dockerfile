@@ -16,7 +16,7 @@ FROM scratch AS src
 # gnmyt/myspeed tag v1.0.9
 ADD https://github.com/gnmyt/myspeed.git#7290a97522e5fdeca9e541bc3b6048a88ae20f9c /
 
-FROM node:24-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
+FROM node:26-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 RUN apk add --no-cache g++ make cmake python3
 WORKDIR /myspeed
 COPY --from=src /package.json ./package.json
@@ -27,7 +27,7 @@ RUN npm install --omit=dev --no-audit --no-fund \
     && mv /myspeed/client/build /myspeed/build \
     && rm -rf /myspeed/client /root/.npm /root/.cache
 
-FROM node:24-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+FROM node:26-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 RUN apk add --no-cache tzdata
 ENV NODE_ENV=production
 ENV TZ=Etc/UTC
