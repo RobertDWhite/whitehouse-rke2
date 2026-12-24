@@ -6,6 +6,10 @@ metadata:
     app: audiobookshelf
 spec:
   replicas: 1
+  # Single-attach (RWO) volumes: a rolling update deadlocks waiting for the old
+  # pod to release them.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: audiobookshelf
