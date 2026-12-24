@@ -1,0 +1,29 @@
+# Server ingress: GUI from the gateway, metrics from observability, and the
+# client frontend from nodes and pods (hostNetwork clients arrive from node or
+# flannel addresses). The -l5d sibling lives in
+# platform/networking/linkerd-mesh/netpol/velociraptor.sops.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: velociraptor-server
+spec:
+  podSelector:
+    matchLabels: {app: velociraptor-server}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+      ports:
+        - {port: 8889, protocol: TCP}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - {port: 8003, protocol: TCP}
+    - from:
+        - ipBlock: {cidr: 10.0.0.0/8}
+      ports:
+        - {port: 8000, protocol: TCP}

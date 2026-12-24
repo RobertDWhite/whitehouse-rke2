@@ -1,0 +1,22 @@
+# Kernel module loads started from inside a container: a container-escape
+# step that no workload here should ever need. Detection only.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: kernel-module-load
+spec:
+  kprobes:
+    - call: sys_init_module
+      syscall: true
+      selectors:
+        - matchNamespaces:
+            - namespace: Pid
+              operator: NotIn
+              values: [host_ns]
+    - call: sys_finit_module
+      syscall: true
+      selectors:
+        - matchNamespaces:
+            - namespace: Pid
+              operator: NotIn
+              values: [host_ns]

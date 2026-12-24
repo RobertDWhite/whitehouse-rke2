@@ -65,3 +65,9 @@ A refusal is a 403 from the proxy, logged as `Request denied` or `Connection den
   (the pods only install NUT onto each node's systemd; UPS traffic is host to
   host), and the synology-csi node plugin (iSCSI runs from the host). The
   synology-csi controller and snapshotter are meshed.
+- Runtime security agents: tetragon (host-network agent) and kubescape (the
+  unmeshed kube-apiserver calls its storage APIService, which
+  `all-authenticated` would refuse) stay unmeshed. The velociraptor server is
+  meshed, with its client frontend 8000 in `skip-inbound-ports` (clients are on
+  the host network and the channel has its own pinned TLS); the client
+  DaemonSet has `linkerd.io/inject: disabled`.

@@ -1,0 +1,32 @@
+# Velociraptor: live hunting and incident response across every node and,
+# through /proc/<pid>/root, every container. Server + GUI at
+# velociraptor.internal.white.fm; one client per node. See
+# security/velociraptor/README.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: velociraptor
+  namespace: argocd
+spec:
+  project: security
+  source:
+    repoURL: git@github.com:RobertDWhite/whitehouse-rke2.git
+    targetRevision: main
+    path: security/velociraptor
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: velociraptor
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      annotations:
+        linkerd.io/inject: enabled
+      labels:
+        linkerd.white.fm/meshed: 'true'
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/warn: restricted

@@ -1,0 +1,52 @@
+# Writes from containers (not the host: matchNamespaces excludes the host PID
+# namespace in-kernel) to files attackers use for persistence or privilege
+# escalation. Detection only: no Sigkill/Override actions. Events reach Loki
+# through the export-stdout container and alert via SecurityTetragon* rules.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: sensitive-file-writes
+spec:
+  kprobes:
+    - call: security_file_permission
+      syscall: false
+      return: true
+      args:
+        - index: 0
+          type: file
+        - index: 1
+          type: int  # 0x02 MAY_WRITE
+      returnArg:
+        index: 0
+        type: int
+      returnArgAction: Post
+      selectors:
+        - matchNamespaces:
+            - namespace: Pid
+              operator: NotIn
+              values: [host_ns]
+          matchArgs:
+            - index: 0
+              operator: Prefix
+              values:
+                - /etc/sudoers
+                - /etc/ld.so.preload
+                - /root/.ssh/
+                - /etc/cron.d/
+                - /var/spool/cron/
+                - /etc/ssh/sshd_config
+            - index: 1
+              operator: Equal
+              values: ["2"]
+        - matchNamespaces:
+            - namespace: Pid
+              operator: NotIn
+              values: [host_ns]
+          matchArgs:
+            - index: 0
+              operator: Equal
+              values:
+                - /etc/crontab
+            - index: 1
+              operator: Equal
+              values: ["2"]

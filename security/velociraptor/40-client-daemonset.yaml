@@ -1,0 +1,55 @@
+# Velociraptor client on every node, for live hunting and response across
+# hosts and containers. The host root is mounted read-only at /host; with
+# hostPID, container filesystems are reachable at /proc/<pid>/root.
+# Privileged because reading other containers' roots and kernel state needs
+# it. The writeback file (the node's stable client ID) lives on the host.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: velociraptor-client
+  labels: {app: velociraptor-client}
+spec:
+  selector:
+    matchLabels: {app: velociraptor-client}
+  updateStrategy:
+    rollingUpdate: {maxUnavailable: 1}
+  template:
+    metadata:
+      labels: {app: velociraptor-client}
+      annotations:
+        linkerd.io/inject: disabled
+    spec:
+      hostNetwork: true
+      hostPID: true
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: system-node-critical
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: velociraptor
+          image: registry.internal.white.fm/velociraptor
+          args: ["--config", "/etc/velociraptor/client.config.yaml", "client", "-v"]
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext:
+            privileged: true
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - {name: config, mountPath: /etc/velociraptor, readOnly: true}
+            - {name: state, mountPath: /var/lib/velociraptor-client}
+            - {name: host, mountPath: /host, readOnly: true, mountPropagation: HostToContainer}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          secret:
+            secretName: velociraptor-client-config
+            defaultMode: 0400
+        - name: state
+          hostPath: {path: /var/lib/velociraptor-client, type: DirectoryOrCreate}
+        - name: host
+          hostPath: {path: /}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}

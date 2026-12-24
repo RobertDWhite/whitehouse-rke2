@@ -1,0 +1,75 @@
+# Kubescape runtime detection only: node-agent learns each workload's normal
+# processes, files, syscalls and network (application profiles, kept by the
+# storage aggregated API on an encrypted volume) and reports deviations to its
+# stdout. Promtail ships them to Loki; SecurityKubescape* rules alert through
+# Alertmanager. Posture and image scanning stay with Trivy Operator.
+# Not meshed: kube-apiserver (unmeshed) calls the storage APIService.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kubescape
+  namespace: argocd
+spec:
+  project: security
+  source:
+    chart: kubescape-operator
+    repoURL: https://kubescape.github.io/helm-charts/
+    targetRevision: 1.43.0
+    helm:
+      values: |
+        clusterName: whitehouse-rke2
+        ksNamespace: kubescape
+        excludeNamespaces: "kubescape,kube-system,kube-public,kube-node-lease"
+        capabilities:
+          configurationScan: disable
+          continuousScan: disable
+          nodeScan: disable
+          nodeSbomGeneration: disable
+          vulnerabilityScan: disable
+          relevancy: disable
+          runtimeObservability: enable
+          runtimeDetection: enable
+          malwareDetection: disable
+          networkPolicyService: disable
+          networkEventsStreaming: disable
+          nodeProfileService: disable
+          admissionController: disable
+          httpDetection: disable
+          seccompProfileService: disable
+          prometheusExporter: disable
+        persistence:
+          storageClass: longhorn-encrypted
+        storage:
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      # No storage-bearing pods on node-50.
+                      - key: kubernetes.io/hostname
+                        operator: NotIn
+                        values: [rke2-node-50]
+        nodeAgent:
+          tolerations:
+            - operator: Exists
+          config:
+            # A workload's profile completes after at most 24 h of learning;
+            # anomaly rules fire only against completed profiles.
+            maxLearningPeriod: 24h
+            stdoutExporter: true
+            alertManagerExporterUrls: []
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kubescape
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/warn: restricted

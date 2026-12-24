@@ -1,0 +1,78 @@
+# Velociraptor server: the frontend that node clients poll (8000, own mutual
+# TLS pinned to the CA in the server config) and the GUI (8889, plain HTTP
+# behind the gateway, inside the mesh). Single replica on an RWO volume.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: velociraptor-server
+  labels: {app: velociraptor-server}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: velociraptor-server}
+  template:
+    metadata:
+      labels: {app: velociraptor-server}
+      annotations:
+        # Clients run on the host network and can't hold a mesh identity; the
+        # frontend channel already carries its own pinned TLS.
+        config.linkerd.io/skip-inbound-ports: "8000"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  # No storage-bearing pods on node-50.
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-50]
+      containers:
+        - name: velociraptor
+          image: registry.internal.white.fm/velociraptor
+          args: ["--config", "/etc/velociraptor/server.config.yaml", "frontend", "-v"]
+          ports:
+            - {name: frontend, containerPort: 8000}
+            - {name: gui, containerPort: 8889}
+            - {name: metrics, containerPort: 8003}
+          env:
+            - {name: TMPDIR, value: /tmp}
+          readinessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/velociraptor, readOnly: true}
+            - {name: data, mountPath: /velociraptor}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          secret:
+            secretName: velociraptor-server-config
+            defaultMode: 0440
+        - name: data
+          persistentVolumeClaim:
+            claimName: velociraptor-data
+        - name: tmp
+          emptyDir: {sizeLimit: 2Gi}
