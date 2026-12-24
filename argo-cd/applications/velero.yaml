@@ -113,6 +113,7 @@ spec:
           # found") or the itemOperationTimeout hits.
           # backupPVC: data-mover clones of Longhorn snapshots use a
           # one-replica class instead of the source's 2-3 replicas.
+          # All clones share one hard drive, so only a few are made at a time.
           # The chart names this ConfigMap velero-<key>.
           configMaps:
             node-agent-config:
@@ -122,18 +123,18 @@ spec:
                     "loadConcurrency": {
                       "globalConfig": 2
                     },
-                    "prepareQueueLength": 6,
+                    "prepareQueueLength": 3,
                     "backupPVC": {
-                      "longhorn": {"storageClass": "longhorn-velero-clone"},
-                      "longhorn-2": {"storageClass": "longhorn-velero-clone"},
-                      "longhorn-single": {"storageClass": "longhorn-velero-clone"},
-                      "longhorn-retain": {"storageClass": "longhorn-velero-clone"},
-                      "longhorn-static": {"storageClass": "longhorn-velero-clone"},
-                      "longhorn-immich-db": {"storageClass": "longhorn-velero-clone"},
-                      "longhorn-encrypted": {"storageClass": "longhorn-velero-clone-encrypted"},
-                      "longhorn-deep-live-cam-encrypted": {"storageClass": "longhorn-velero-clone-deep-live-cam"},
-                      "longhorn-forgejo-encrypted": {"storageClass": "longhorn-velero-clone-forgejo"},
-                      "longhorn-zeroclaw-encrypted": {"storageClass": "longhorn-velero-clone-zeroclaw"}
+                      "longhorn": {"storageClass": "longhorn-velero-temp"},
+                      "longhorn-2": {"storageClass": "longhorn-velero-temp"},
+                      "longhorn-single": {"storageClass": "longhorn-velero-temp"},
+                      "longhorn-retain": {"storageClass": "longhorn-velero-temp"},
+                      "longhorn-static": {"storageClass": "longhorn-velero-temp"},
+                      "longhorn-immich-db": {"storageClass": "longhorn-velero-temp"},
+                      "longhorn-encrypted": {"storageClass": "longhorn-velero-temp-encrypted"},
+                      "longhorn-deep-live-cam-encrypted": {"storageClass": "longhorn-velero-temp-deep-live-cam"},
+                      "longhorn-forgejo-encrypted": {"storageClass": "longhorn-velero-temp-forgejo"},
+                      "longhorn-zeroclaw-encrypted": {"storageClass": "longhorn-velero-temp-zeroclaw"}
                     }
                   }
 

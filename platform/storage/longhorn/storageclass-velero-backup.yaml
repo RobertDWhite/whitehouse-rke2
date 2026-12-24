@@ -3,14 +3,20 @@
 # clone is a full copy; one replica keeps that copy to a single write. The
 # clone is deleted when its DataUpload finishes.
 #
-# nodeSelector puts the clones on node-10's NVMe. Without it Longhorn picked the
-# emptiest disk, node-14's 6 TB hard drive, every time: it sat at 100% all
-# night, clones ran out of time (13-21 failed volumes a night) and live volumes
-# lost replicas (2026-12-24). The node tag is set by hand, not by GitOps:
-#   kubectl -n longhorn-system patch nodes.longhorn.io rke2-node-10 \
-#     --type=merge -p '{"spec":{"tags":["velero-clone"]}}'
-# Use a node tag, not a disk tag: allowEmptyDiskSelectorVolume is false, so a
-# tagged disk stops taking ordinary volumes.
+# diskSelector puts the clones on their own disk, node-14's apple2tb hard drive,
+# so the nightly ~500 GB of writes can't slow anything else. Tried before:
+#   - no selector: Longhorn used node-14's 6 TB drive, which holds ~140 live
+#     replicas. It sat at 100%, 13-21 volumes failed a night and live volumes
+#     lost replicas (2026-12-24).
+#   - node-10's NVMe: five clones at once starved etcd on the same drive.
+#     node-10 went NotReady for 35 s and 23 replicas failed (2026-12-24).
+# Never point this at a disk that also holds etcd (nodes 10, 11, 14's sda) or
+# at the st8tb drives (SMR, far too slow).
+#
+# The disk tag is set by hand, not by GitOps. A tagged disk takes no other new
+# volumes (allowEmptyDiskSelectorVolume is false), which is wanted here:
+#   kubectl -n longhorn-system patch nodes.longhorn.io rke2-node-14 \
+#     --type=merge -p '{"spec":{"disks":{"apple2tb":{"tags":["velero-clone"]}}}}'
 #
 # A clone of a LUKS volume has to be opened with the source's key, so each
 # encrypted class needs its own clone class here, plus a backupPVC entry in
@@ -18,14 +24,14 @@
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
-  name: longhorn-velero-clone
+  name: longhorn-velero-temp
 provisioner: driver.longhorn.io
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 allowVolumeExpansion: false
 parameters:
   numberOfReplicas: "1"
-  nodeSelector: velero-clone
+  diskSelector: velero-clone
   dataLocality: disabled
   staleReplicaTimeout: "30"
   fsType: ext4
@@ -34,14 +40,14 @@ parameters:
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
-  name: longhorn-velero-clone-encrypted
+  name: longhorn-velero-temp-encrypted
 provisioner: driver.longhorn.io
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 allowVolumeExpansion: false
 parameters:
   numberOfReplicas: "1"
-  nodeSelector: velero-clone
+  diskSelector: velero-clone
   dataLocality: disabled
   staleReplicaTimeout: "30"
   fsType: ext4
@@ -60,14 +66,14 @@ parameters:
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
-  name: longhorn-velero-clone-deep-live-cam
+  name: longhorn-velero-temp-deep-live-cam
 provisioner: driver.longhorn.io
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 allowVolumeExpansion: false
 parameters:
   numberOfReplicas: "1"
-  nodeSelector: velero-clone
+  diskSelector: velero-clone
   dataLocality: disabled
   staleReplicaTimeout: "30"
   fsType: ext4
@@ -86,14 +92,14 @@ parameters:
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
-  name: longhorn-velero-clone-forgejo
+  name: longhorn-velero-temp-forgejo
 provisioner: driver.longhorn.io
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 allowVolumeExpansion: false
 parameters:
   numberOfReplicas: "1"
-  nodeSelector: velero-clone
+  diskSelector: velero-clone
   dataLocality: disabled
   staleReplicaTimeout: "30"
   fsType: ext4
@@ -112,14 +118,14 @@ parameters:
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
-  name: longhorn-velero-clone-zeroclaw
+  name: longhorn-velero-temp-zeroclaw
 provisioner: driver.longhorn.io
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 allowVolumeExpansion: false
 parameters:
   numberOfReplicas: "1"
-  nodeSelector: velero-clone
+  diskSelector: velero-clone
   dataLocality: disabled
   staleReplicaTimeout: "30"
   fsType: ext4
