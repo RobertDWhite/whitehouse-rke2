@@ -1,0 +1,133 @@
+# The family's own app: name faces with help from the family tree, browse people
+# and photos, fix dates. Same image as ingest. Sign-in is checked against the
+# family Immich's accounts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  namespace: family-archive
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: app
+  template:
+    metadata:
+      labels:
+        app: app
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/arch
+                    operator: In
+                    values: [amd64]
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-50]
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # robert:users on the Synology, so files match the ones Drive uploads.
+        runAsUser: 1026
+        runAsGroup: 100
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: registry.internal.white.fm/family-archive-ingest
+          command: [python, -m, family_archive.web]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: ARCHIVE_ROOT
+              value: /archive
+            - name: CATALOG_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: ingest-env, key: CATALOG_PASSWORD}
+            - name: DATABASE_URL
+              value: postgres://archive:$(CATALOG_PASSWORD)@catalog-postgres:5432/archive
+            # Batch work goes to the GB10 first, then the 5090 through the router.
+            - name: LLM_URLS
+              value: http://qwen-flash.qwen-flash.svc.cluster.local:8000/v1,http://qwen-router.qwen-flash.svc.cluster.local:8000/v1
+            - name: LLM_MODEL
+              value: qwen4-35b-a3b
+            - name: IMMICH_URL
+              value: http://immich-server:2283
+            - name: IMMICH_LIBRARY_ID
+              value: 16a48c9c-3f1c-4ccb-9315-649254236a3d
+            # Can read assets and faces, and change names, dates and tags. No delete, no admin.
+            - name: IMMICH_API_KEY
+              valueFrom:
+                secretKeyRef: {name: app-env, key: IMMICH_API_KEY}
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef: {name: app-env, key: SESSION_SECRET}
+          volumeMounts:
+            - name: share
+              mountPath: /archive
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            # A 1200 dpi album page is several hundred MB uncompressed.
+            limits: {cpu: "2", memory: 3Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 10Gi}  # resized pictures; rebuilt when lost
+        - name: share
+          persistentVolumeClaim:
+            claimName: family-archive-share
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app
+  namespace: family-archive
+spec:
+  selector:
+    app: app
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# family.internal.white.fm: internal only.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: family-internal
+  namespace: family-archive
+spec:
+  parentRefs:
+    - name: main
+      namespace: envoy-gateway-system
+      sectionName: https-internal-white-fm
+  hostnames:
+    - family.internal.white.fm
+  rules:
+    - timeouts:
+        request: 60s
+      backendRefs:
+        - name: app
+          port: 80
