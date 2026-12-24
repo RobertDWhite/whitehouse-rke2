@@ -20,6 +20,10 @@ spec:
     helm:
       values: |
         clusterName: whitehouse-rke2
+        # Default Rules plus the all-rules-all-pods binding; without them the
+        # node-agent learns profiles but evaluates nothing.
+        alertCRD:
+          installDefault: true
         ksNamespace: kubescape
         excludeNamespaces: "kubescape,kube-system,kube-public,kube-node-lease"
         capabilities:
@@ -70,6 +74,8 @@ spec:
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true
+      # Diff through dry-run apply so CRD-defaulted fields aren't drift.
+      - ServerSideDiff=true
     managedNamespaceMetadata:
       labels:
         pod-security.kubernetes.io/enforce: privileged

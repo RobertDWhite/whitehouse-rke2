@@ -119,6 +119,64 @@ data:
             minutes. Review and tune specific legitimate workloads.
           dashboard_url: https://grafana.internal.white.fm/d/security-soc/security-soc
           runbook_url: https://github.com/RobertDWhite/whitehouse-rke2/blob/main/observability/observability/security/README.md
+      - alert: SecurityKubescapeHighSeverity
+        expr: >-
+          sum by (node,rule_id,ks_alert,k8s_ns,workload,proc) (count_over_time({namespace="kubescape",container="node-agent"} |= `"RuleID"` | json rule_id="RuleID", ks_alert="BaseRuntimeMetadata.alertName", ks_severity="BaseRuntimeMetadata.severity", k8s_ns="RuntimeK8sDetails.namespace", workload="RuntimeK8sDetails.workloadName", exec="BaseRuntimeMetadata.arguments.exec", proc="BaseRuntimeMetadata.identifiers.process.name" | __error__="" | ks_severity >= 8 | rule_id != "R2000" [30m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+          category: runtime
+          security: 'true'
+          source: loki
+        annotations:
+          summary: 'Kubescape: {{ $labels.ks_alert }} in {{ $labels.k8s_ns }}/{{ $labels.workload }}'
+          description: 'High-severity Kubescape runtime rule ({{ $labels.rule_id }}, process {{ $labels.proc }}) on {{ $labels.node }}: drift, fileless execution, /dev/shm execution, crypto mining or kernel module load. Inspect the node-agent event in Loki and the pod with Velociraptor before containment.'
+          dashboard_url: https://grafana.internal.white.fm/d/security-soc/security-soc
+          runbook_url: https://github.com/RobertDWhite/whitehouse-rke2/blob/main/observability/observability/security/README.md
+      - alert: SecurityKubescapeAnomaly
+        expr: >-
+          sum by (node,rule_id,ks_alert,k8s_ns,workload,proc) (count_over_time({namespace="kubescape",container="node-agent"} |= `"RuleID"` | json rule_id="RuleID", ks_alert="BaseRuntimeMetadata.alertName", ks_severity="BaseRuntimeMetadata.severity", k8s_ns="RuntimeK8sDetails.namespace", workload="RuntimeK8sDetails.workloadName", exec="BaseRuntimeMetadata.arguments.exec", proc="BaseRuntimeMetadata.identifiers.process.name" | __error__="" | rule_id =~ "R0001|R0006|R0007|R0008|R0009|R0010|R0011|R1003|R1004|R1006|R1010|R1011|R1012|R1015" | exec !~ "/l5d-tcp-probe/.*" | rule_id != "R1004" or (k8s_ns != "longhorn-system" and exec !~ "/plugins/.*") | rule_id != "R0010" or proc != "pg_isready" | rule_id != "R0009" or k8s_ns !~ "falco|tetragon" [30m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          category: runtime
+          security: 'true'
+          source: loki
+        annotations:
+          summary: 'Kubescape anomaly: {{ $labels.ks_alert }} in {{ $labels.k8s_ns }}/{{ $labels.workload }}'
+          description: 'The workload did something outside its learned profile or a sensitive action ({{ $labels.rule_id }}, process {{ $labels.proc }}). Profiles take up to 24 h to complete after a workload starts or changes; check for a recent deploy before treating it as hostile.'
+          dashboard_url: https://grafana.internal.white.fm/d/security-soc/security-soc
+          runbook_url: https://github.com/RobertDWhite/whitehouse-rke2/blob/main/observability/observability/security/README.md
+      - alert: SecurityTetragonContainerPersistence
+        expr: >-
+          sum by (node_name,policy,k8s_ns,workload,binary,path) (count_over_time({namespace="tetragon",container="export-stdout"} |= `"process_kprobe"` | json policy="process_kprobe.policy_name", k8s_ns="process_kprobe.process.pod.namespace", workload="process_kprobe.process.pod.workload", binary="process_kprobe.process.binary", path="process_kprobe.args[0].file_arg.path", node_name="node_name" | __error__="" | policy =~ "sensitive-file-writes|kernel-module-load" [30m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+          category: privilege
+          security: 'true'
+          source: loki
+          mitre_attack: 'T1053, T1098.004, T1547.006'
+        annotations:
+          summary: 'Tetragon: {{ $labels.policy }} in {{ $labels.k8s_ns }}/{{ $labels.workload }}'
+          description: 'A container wrote {{ $labels.path }} (sudoers, ld.so.preload, root SSH keys, cron or sshd_config) or loaded a kernel module, via {{ $labels.binary }} on {{ $labels.node_name }}. No workload here does this in normal operation.'
+          dashboard_url: https://grafana.internal.white.fm/d/security-soc/security-soc
+          runbook_url: https://github.com/RobertDWhite/whitehouse-rke2/blob/main/observability/observability/security/README.md
+      - alert: SecurityTetragonContainerPtrace
+        expr: >-
+          sum by (node_name,k8s_ns,workload,binary) (count_over_time({namespace="tetragon",container="export-stdout"} |= `"process_kprobe"` | json policy="process_kprobe.policy_name", k8s_ns="process_kprobe.process.pod.namespace", workload="process_kprobe.process.pod.workload", binary="process_kprobe.process.binary", path="process_kprobe.args[0].file_arg.path", node_name="node_name" | __error__="" | policy = "container-ptrace" [30m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          category: credential_access
+          security: 'true'
+          source: loki
+          mitre_attack: 'T1055.008'
+        annotations:
+          summary: 'Tetragon: ptrace from {{ $labels.k8s_ns }}/{{ $labels.workload }}'
+          description: 'ptrace from inside a container ({{ $labels.binary }} on {{ $labels.node_name }}): debugging, or process injection / memory reading. Confirm with the workload owner.'
+          dashboard_url: https://grafana.internal.white.fm/d/security-soc/security-soc
+          runbook_url: https://github.com/RobertDWhite/whitehouse-rke2/blob/main/observability/observability/security/README.md
       - alert: SecurityKubeRBACChange
         expr: sum by (node,user,resource) (count_over_time({job="kube-audit"} | json user="user.username",
           responseCode="responseStatus.code", resource="objectRef.resource", subresource="objectRef.subresource",
