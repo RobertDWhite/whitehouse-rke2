@@ -4,13 +4,15 @@
 # stdout. Promtail ships them to Loki; SecurityKubescape* rules alert through
 # Alertmanager. Posture and image scanning stay with Trivy Operator.
 # Not meshed: kube-apiserver (unmeshed) calls the storage APIService.
+# Project platform: the chart binds extension-apiserver-authentication-reader
+# in kube-system, which the security project's destinations fence out.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: kubescape
   namespace: argocd
 spec:
-  project: security
+  project: platform
   source:
     chart: kubescape-operator
     repoURL: https://kubescape.github.io/helm-charts/
