@@ -87,6 +87,15 @@ spec:
             # rejects ("spec.provider: Required value") and fails every sync.
             volumeSnapshotLocation: []
 
+            # Maintenance runs one repository at a time. At the default of
+            # hourly, ~80 repositories took over an hour per round, so the queue
+            # never emptied and a new namespace's first backup waited 30+
+            # minutes for its repository to be created. Daily is enough for
+            # nightly backups. This default applies to new repositories only;
+            # existing ones keep spec.maintenanceFrequency and were patched by
+            # hand to 24h on 2026-12-24.
+            defaultRepoMaintainFrequency: 24h
+
             # Since v1.14 kopia repository maintenance runs as one Job per
             # BackupRepository (~57) instead of inside the server, and those
             # Jobs have no resource limits by default. See the server
