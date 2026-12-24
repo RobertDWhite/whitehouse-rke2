@@ -1,0 +1,60 @@
+# Tetragon (eBPF) in detection mode: the TracingPolicies in security/tetragon
+# watch containers for persistence writes, kernel module loads and ptrace.
+# Only policy hits are exported (no exec/exit firehose), rate-limited per node,
+# to stdout -> Promtail -> Loki -> SecurityTetragon* rules. No policy uses
+# Sigkill or Override yet; enforcement is a separate, per-namespace decision.
+# Not meshed: the agent runs on the host network.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tetragon
+  namespace: argocd
+spec:
+  project: security
+  sources:
+    - chart: tetragon
+      repoURL: https://helm.cilium.io
+      targetRevision: 1.8.0
+      helm:
+        values: |
+          tetragon:
+            resources:
+              requests: {cpu: 50m, memory: 128Mi}
+              limits: {memory: 768Mi}
+            exportRateLimit: 600
+            exportAllowList: |-
+              {"event_set":["PROCESS_KPROBE","PROCESS_TRACEPOINT","PROCESS_LSM"]}
+            exportDenyList: |-
+              {"health_check":true}
+              {"namespace":["", "kube-system", "tetragon"]}
+            fieldFilters: |-
+              {"fields":"process.environ,parent.environ","action":"EXCLUDE"}
+            enableProcessCred: true
+          tolerations:
+            - operator: Exists
+          export:
+            resources:
+              requests: {cpu: 10m, memory: 32Mi}
+              limits: {memory: 128Mi}
+          tetragonOperator:
+            resources:
+              requests: {cpu: 10m, memory: 64Mi}
+              limits: {memory: 256Mi}
+    - repoURL: git@github.com:RobertDWhite/whitehouse-rke2.git
+      targetRevision: main
+      path: security/tetragon
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tetragon
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/warn: restricted

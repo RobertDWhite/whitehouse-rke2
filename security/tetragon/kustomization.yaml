@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - tracingpolicy-sensitive-file-writes.yaml
+  - tracingpolicy-kernel-module-load.yaml
+  - tracingpolicy-ptrace.yaml
+
+# The tetragon-operator registers the TracingPolicy CRD at startup, after the
+# first sync; skip the dry run until it exists and apply after the chart.
+commonAnnotations:
+  argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  argocd.argoproj.io/sync-wave: "1"

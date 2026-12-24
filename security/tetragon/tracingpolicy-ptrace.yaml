@@ -1,0 +1,18 @@
+# ptrace from inside a container (process injection, credential theft from
+# another process's memory). Detection only.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: container-ptrace
+spec:
+  kprobes:
+    - call: sys_ptrace
+      syscall: true
+      args:
+        - index: 0
+          type: int  # request
+      selectors:
+        - matchNamespaces:
+            - namespace: Pid
+              operator: NotIn
+              values: [host_ns]
