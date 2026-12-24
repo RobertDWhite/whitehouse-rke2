@@ -30,6 +30,9 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+        # "administrators" on the Synology, which the FamilyArchive share's ACL lets
+        # write. This pod only mounts the share's Library folder.
+        supplementalGroups: [101]
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: immich-server
@@ -53,11 +56,12 @@ spec:
           volumeMounts:
             - name: upload
               mountPath: /usr/src/app/upload
-            # Add this as an external library in Immich: path /mnt/archive.
-            # Read-only, so nothing Immich does can touch the master scans.
-            - name: scans
+            # The external library "Family archive": viewing copies and their XMP
+            # sidecars, written by the ingest worker. Writable because Immich drops
+            # date and caption edits without an error when it can't write sidecars.
+            # The original scans are not mounted here.
+            - name: library
               mountPath: /mnt/archive
-              readOnly: true
           startupProbe:
             tcpSocket: {port: 2283}
             initialDelaySeconds: 10
@@ -80,10 +84,9 @@ spec:
         - name: upload
           persistentVolumeClaim:
             claimName: immich-upload
-        - name: scans
+        - name: library
           persistentVolumeClaim:
-            claimName: family-archive-scans
-            readOnly: true
+            claimName: family-archive-library
 ---
 apiVersion: v1
 kind: Service

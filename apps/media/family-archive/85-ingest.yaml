@@ -1,0 +1,90 @@
+# Watches Inbox on the share, files each scan under Originals, dates and captions
+# it with the local vision model, writes the viewing copy for Immich and asks
+# Immich to scan. One replica only: it owns the Inbox.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingest
+  namespace: family-archive
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ingest
+  template:
+    metadata:
+      labels:
+        app: ingest
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/arch
+                    operator: In
+                    values: [amd64]
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: [rke2-node-50]
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # robert:users on the Synology, so files match the ones Drive uploads.
+        runAsUser: 1026
+        runAsGroup: 100
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ingest
+          image: registry.internal.white.fm/family-archive-ingest
+          env:
+            - name: ARCHIVE_ROOT
+              value: /archive
+            - name: CATALOG_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: ingest-env, key: CATALOG_PASSWORD}
+            - name: DATABASE_URL
+              value: postgres://archive:$(CATALOG_PASSWORD)@catalog-postgres:5432/archive
+            # Batch work goes to the GB10 first, then the 5090 through the router.
+            - name: LLM_URLS
+              value: http://qwen-flash.qwen-flash.svc.cluster.local:8000/v1,http://qwen-router.qwen-flash.svc.cluster.local:8000/v1
+            - name: LLM_MODEL
+              value: qwen4-35b-a3b
+            - name: IMMICH_URL
+              value: http://immich-server:2283
+            - name: IMMICH_LIBRARY_ID
+              value: 16a48c9c-3f1c-4ccb-9315-649254236a3d
+            # Limited to library.read and library.update.
+            - name: IMMICH_API_KEY
+              valueFrom:
+                secretKeyRef: {name: ingest-env, key: IMMICH_API_KEY}
+          volumeMounts:
+            - name: share
+              mountPath: /archive
+            - name: tmp
+              mountPath: /tmp
+          # The loop touches this file every pass; one model call can take minutes.
+          livenessProbe:
+            exec:
+              command: [sh, -c, 'test -n "$(find /tmp/heartbeat -mmin -15)"']
+            initialDelaySeconds: 120
+            periodSeconds: 60
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            # A 1200 dpi album page is several hundred MB uncompressed.
+            limits: {cpu: "2", memory: 3Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: share
+          persistentVolumeClaim:
+            claimName: family-archive-share

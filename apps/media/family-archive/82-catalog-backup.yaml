@@ -1,0 +1,58 @@
+# Nightly dump of the catalog into the share, next to the scans it describes:
+# whoever has the folder has the whole archive.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: catalog-backup
+  namespace: family-archive
+spec:
+  schedule: "50 5 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: catalog-backup
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1026
+            runAsGroup: 100
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-dump
+              image: postgres
+              command: [sh, -ec]
+              args:
+                - |
+                  cd "/archive/Catalog backups"
+                  out="catalog-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  pg_dump --format=custom --no-owner --no-privileges \
+                    --host=catalog-postgres --username=archive --dbname=archive --file=".$out.tmp"
+                  mv ".$out.tmp" "$out"
+                  find . -maxdepth 1 -type f -name 'catalog-*.dump' -mtime +30 -delete
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: ingest-env, key: CATALOG_PASSWORD}
+              volumeMounts:
+                - name: share
+                  mountPath: /archive
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: share
+              persistentVolumeClaim:
+                claimName: family-archive-share
