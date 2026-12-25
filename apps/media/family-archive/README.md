@@ -57,7 +57,8 @@ Immich finds and groups the faces. The app reads them every two minutes, suggest
 people from the family tree, and sends names and dates decided there back to Immich.
 The tree is a GEDCOM file loaded in the app's Settings and kept in the catalog, not
 here: this repository is public. The app's API key (`family-app` in the admin's
-account) can read assets and faces and change names, dates and tags. It can't delete.
+account) can read assets and faces and change names, dates and tags. It also has
+`asset.delete`, which Immich requires for taking photos out of the trash; the app never deletes.
 
 ## Settings kept here, not in the web UI
 
