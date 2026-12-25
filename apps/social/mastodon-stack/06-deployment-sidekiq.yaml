@@ -4,6 +4,8 @@ metadata:
   name: mastodon-sidekiq
   namespace: mastodon
 spec:
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
@@ -14,7 +16,20 @@ spec:
       labels:
         app: mastodon
         tier: sidekiq
+        mastodon-media: shared
     spec:
+      # Web and sidekiq share the RWO media volume, so they must land on the
+      # same node. Both carry the label, so whichever schedules first passes.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  mastodon-media: shared
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        fsGroup: 991
+        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: sidekiq
           image: ghcr.io/mastodon/mastodon
@@ -72,3 +87,11 @@ spec:
                 secretKeyRef:
                   name: mastodon-secrets
                   key: active-record-encryption-key-derivation-salt
+          # Sidekiq downloads remote avatars and attachments; web serves them.
+          volumeMounts:
+            - mountPath: /mastodon/public/system
+              name: mastodon-storage
+      volumes:
+        - name: mastodon-storage
+          persistentVolumeClaim:
+            claimName: mastodon-pvc
