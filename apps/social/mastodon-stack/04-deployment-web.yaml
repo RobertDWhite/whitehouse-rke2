@@ -16,9 +16,20 @@ spec:
       labels:
         app: mastodon
         tier: web
+        mastodon-media: shared
     spec:
+      # Web and sidekiq share the RWO media volume, so they must land on the
+      # same node. Both carry the label, so whichever schedules first passes.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  mastodon-media: shared
+              topologyKey: kubernetes.io/hostname
       securityContext:
         fsGroup: 991
+        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: web
           image: ghcr.io/mastodon/mastodon
