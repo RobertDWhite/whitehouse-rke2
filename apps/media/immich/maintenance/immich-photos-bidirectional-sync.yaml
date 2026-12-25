@@ -50,11 +50,15 @@ spec:
                   # no run of this job can ever remove a photo. The trade-off is
                   # that a deletion on one side is restored from the other, so
                   # real deletions must be made on both sides deliberately.
+                  # Synology files are often mode 600 (owner 1026), which Immich
+                  # (uid 1000) cannot read: add read permission on the Longhorn
+                  # copy. The return trip skips permissions so the Synology's own
+                  # modes are never changed.
                   echo "=== Synology -> Longhorn ==="
                   rsync --archive --hard-links --numeric-ids --partial --update \
-                    $EXCL /nfs/ /longhorn/
+                    --chmod=Da+rx,Fa+r $EXCL /nfs/ /longhorn/
                   echo "=== Longhorn -> Synology ==="
-                  rsync --archive --hard-links --numeric-ids --partial --update \
+                  rsync --archive --no-perms --hard-links --numeric-ids --partial --update \
                     $EXCL /longhorn/ /nfs/
                   echo "bidirectional photo sync complete"
               volumeMounts:
