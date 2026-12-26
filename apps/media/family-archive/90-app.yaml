@@ -1,6 +1,8 @@
 # The family's own app: name faces with help from the family tree, browse people
-# and photos, fix dates. Same image as ingest. Sign-in is checked against the
-# family Immich's accounts.
+# and photos, fix dates. Same image as ingest. At home, sign-in is checked against
+# the family Immich's accounts. From the internet (familyarchive.white.fm, routed to
+# Authentik's embedded outpost in platform/networking/envoy-phase3-routes) the app
+# believes only the token Authentik signs for its "family-archive" provider.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -68,6 +70,13 @@ spec:
             - name: SESSION_SECRET
               valueFrom:
                 secretKeyRef: {name: app-env, key: SESSION_SECRET}
+            - name: PUBLIC_HOST
+              value: familyarchive.white.fm
+            - name: AUTHENTIK_CLIENT_ID
+              value: Ln5f9Rmp1XqdnMQayERUI98ttORjBdWsaIhQ2x61
+            - name: AUTHENTIK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: app-env, key: AUTHENTIK_CLIENT_SECRET}
           volumeMounts:
             - name: share
               mountPath: /archive
@@ -112,7 +121,7 @@ spec:
       port: 80
       targetPort: http
 ---
-# family.internal.white.fm: internal only.
+# family.internal.white.fm: at home only. The public address goes through Authentik.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
