@@ -7,6 +7,7 @@ library in `apps/media/immich`.
 
 - https://archive.internal.white.fm: Immich (internal only, its own login)
 - https://family.internal.white.fm: the family app, same accounts (`90-app.yaml`)
+- https://familyarchive.white.fm: the same app from the internet, signed in through Authentik
 
 ## What is shared and what is not
 
